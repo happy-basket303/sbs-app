@@ -1,1 +1,646 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>S&S</title>
+    <style>
+        :root {
+            --rose-gold: #b76e79;
+            --rose-light: #f8e1e7;
+            --rose-dark: #9a5560;
+            --gold: #d4af7a;
+            --bg: #fdf6f8;
+            --card: #ffffff;
+            --text: #2d2d2d;
+            --text-light: #888;
+            --shadow: 0 2px 12px rgba(183, 110, 121, 0.15);
+            --radius: 16px;
+        }
 
+        [data-theme="dark"] {
+            --bg: #1a1a2e;
+            --card: #252540;
+            --text: #eee;
+            --text-light: #aaa;
+            --rose-gold: #e8b4bc;
+            --rose-light: #2d2d4a;
+            --shadow: 0 2px 12px rgba(0,0,0,0.3);
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Arial, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            min-height: 100vh;
+            transition: all 0.3s;
+        }
+
+        /* شاشة الدخول */
+        .login-screen {
+            position: fixed;
+            inset: 0;
+            background: linear-gradient(135deg, var(--rose-light), var(--bg));
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+            z-index: 1000;
+        }
+
+        .login-screen h1 {
+            font-size: 3rem;
+            color: var(--rose-gold);
+            margin-bottom: 10px;
+        }
+
+        .login-screen p {
+            color: var(--text-light);
+            margin-bottom: 40px;
+        }
+
+        .btn-google {
+            background: #fff;
+            border: 2px solid var(--rose-gold);
+            color: var(--rose-gold);
+            padding: 15px 30px;
+            border-radius: 50px;
+            font-size: 1.1rem;
+            font-weight: bold;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            box-shadow: var(--shadow);
+            transition: all 0.3s;
+        }
+
+        .btn-google:hover { transform: translateY(-2px); box-shadow: 0 4px 20px rgba(183,110,121,0.3); }
+
+        .btn-google::before {
+            content: 'G';
+            font-weight: bold;
+            font-size: 1.3rem;
+            color: #4285F4;
+        }
+
+        /* التبويبات السفلية */
+        .bottom-nav {
+            position: fixed;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            background: var(--card);
+            display: flex;
+            justify-content: space-around;
+            padding: 10px 0;
+            box-shadow: 0 -2px 10px rgba(0,0,0,0.1);
+            z-index: 100;
+        }
+
+        .nav-item {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 4px;
+            padding: 5px 15px;
+            border: none;
+            background: none;
+            color: var(--text-light);
+            font-size: 0.75rem;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+        .nav-item.active { color: var(--rose-gold); transform: translateY(-3px); }
+        .nav-item .icon { font-size: 1.5rem; }
+
+        /* المحتوى */
+        .content {
+            padding: 15px;
+            padding-bottom: 80px;
+            max-width: 600px;
+            margin: 0 auto;
+        }
+
+        /* الكروت */
+        .card {
+            background: var(--card);
+            border-radius: var(--radius);
+            padding: 15px;
+            margin-bottom: 15px;
+            box-shadow: var(--shadow);
+        }
+
+        .card-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 15px;
+        }
+
+        .card-title {
+            font-size: 1.2rem;
+            font-weight: bold;
+            color: var(--rose-gold);
+        }
+
+        /* شاشة البيع */
+        .products-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 12px;
+            margin-bottom: 80px;
+        }
+
+        .product-card {
+            background: var(--card);
+            border-radius: var(--radius);
+            overflow: hidden;
+            box-shadow: var(--shadow);
+            position: relative;
+        }
+
+        .product-img {
+            width: 100%;
+            height: 140px;
+            object-fit: cover;
+            background: var(--rose-light);
+        }
+
+        .product-info { padding: 10px; }
+
+        .product-name {
+            font-weight: bold;
+            font-size: 0.95rem;
+            margin-bottom: 5px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .product-price {
+            color: var(--rose-gold);
+            font-weight: bold;
+            font-size: 1.1rem;
+        }
+
+        .qty-controls {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-top: 10px;
+            background: var(--rose-light);
+            border-radius: 20px;
+            padding: 5px;
+        }
+
+        .qty-btn {
+            width: 32px;
+            height: 32px;
+            border-radius: 50%;
+            border: none;
+            background: var(--rose-gold);
+            color: white;
+            font-size: 1.2rem;
+            font-weight: bold;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .qty-num { font-weight: bold; font-size: 1.1rem; min-width: 30px; text-align: center; }
+
+        /* السلة */
+        .cart-bar {
+            position: fixed;
+            bottom: 70px;
+            left: 15px;
+            right: 15px;
+            background: var(--rose-gold);
+            color: white;
+            padding: 15px 20px;
+            border-radius: 50px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            box-shadow: 0 4px 15px rgba(183,110,121,0.4);
+            z-index: 99;
+            max-width: 570px;
+            margin: 0 auto;
+        }
+
+        .cart-total { font-weight: bold; font-size: 1.1rem; }
+        .cart-count { background: white; color: var(--rose-gold); padding: 2px 10px; border-radius: 20px; font-size: 0.9rem; }
+
+        /* الأزرار */
+        .btn-primary {
+            background: var(--rose-gold);
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            border-radius: 25px;
+            font-size: 1rem;
+            font-weight: bold;
+            cursor: pointer;
+            width: 100%;
+            transition: all 0.3s;
+        }
+
+        .btn-primary:hover { background: var(--rose-dark); }
+
+        .btn-secondary {
+            background: var(--rose-light);
+            color: var(--rose-gold);
+            border: none;
+            padding: 10px 20px;
+            border-radius: 20px;
+            cursor: pointer;
+        }
+
+        /* النماذج */
+        .form-group { margin-bottom: 15px; }
+
+        .form-label {
+            display: block;
+            margin-bottom: 5px;
+            font-weight: bold;
+            color: var(--text);
+        }
+
+        .form-input, .form-select {
+            width: 100%;
+            padding: 12px;
+            border: 2px solid var(--rose-light);
+            border-radius: 12px;
+            font-size: 1rem;
+            background: var(--card);
+            color: var(--text);
+        }
+
+        .form-input:focus, .form-select:focus {
+            outline: none;
+            border-color: var(--rose-gold);
+        }
+
+        /* الجداول */
+        .table-container { overflow-x: auto; }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.9rem;
+        }
+
+        th, td {
+            padding: 12px;
+            text-align: right;
+            border-bottom: 1px solid var(--rose-light);
+        }
+
+        th { background: var(--rose-light); color: var(--rose-dark); font-weight: bold; }
+
+        /* الفئات */
+        .categories-bar {
+            display: flex;
+            gap: 10px;
+            overflow-x: auto;
+            padding: 10px 0;
+            margin-bottom: 15px;
+            -webkit-overflow-scrolling: touch;
+        }
+
+        .category-chip {
+            padding: 8px 16px;
+            border-radius: 20px;
+            border: 2px solid var(--rose-light);
+            background: var(--card);
+            color: var(--text);
+            white-space: nowrap;
+            cursor: pointer;
+            font-size: 0.9rem;
+        }
+
+        .category-chip.active {
+            background: var(--rose-gold);
+            color: white;
+            border-color: var(--rose-gold);
+        }
+
+        /* البحث */
+        .search-box {
+            position: relative;
+            margin-bottom: 15px;
+        }
+
+        .search-input {
+            width: 100%;
+            padding: 12px 45px 12px 15px;
+            border: 2px solid var(--rose-light);
+            border-radius: 25px;
+            font-size: 1rem;
+            background: var(--card);
+            color: var(--text);
+        }
+
+        .search-icon {
+            position: absolute;
+            left: 15px;
+            top: 50%;
+            transform: translateY(-50%);
+            color: var(--rose-gold);
+        }
+
+        /* الشاشات */
+        .screen { display: none; }
+        .screen.active { display: block; animation: fadeIn 0.3s; }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        /* التنبيهات */
+        .alert {
+            padding: 12px 15px;
+            border-radius: 12px;
+            margin-bottom: 15px;
+            font-size: 0.95rem;
+        }
+
+        .alert-success { background: #d4edda; color: #155724; }
+        .alert-error { background: #f8d7da; color: #721c24; }
+        .alert-warning { background: #fff3cd; color: #856404; }
+
+        /* الرأس */
+        .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 15px;
+            background: var(--card);
+            box-shadow: var(--shadow);
+            position: sticky;
+            top: 0;
+            z-index: 50;
+        }
+
+        .header-title { font-size: 1.3rem; font-weight: bold; color: var(--rose-gold); }
+
+        .header-actions { display: flex; gap: 10px; }
+
+        .icon-btn {
+            width: 40px;
+            height: 40px;
+            border-radius: 50%;
+            border: none;
+            background: var(--rose-light);
+            color: var(--rose-gold);
+            font-size: 1.2rem;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        /* المودال */
+        .modal {
+            position: fixed;
+            inset: 0;
+            background: rgba(0,0,0,0.5);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            z-index: 200;
+            padding: 20px;
+        }
+
+        .modal.active { display: flex; }
+
+        .modal-content {
+            background: var(--card);
+            border-radius: var(--radius);
+            padding: 20px;
+            width: 100%;
+            max-width: 500px;
+            max-height: 90vh;
+            overflow-y: auto;
+        }
+
+        .modal-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 20px;
+        }
+
+        .modal-title { font-size: 1.3rem; font-weight: bold; color: var(--rose-gold); }
+
+        .close-btn {
+            background: none;
+            border: none;
+            font-size: 1.5rem;
+            color: var(--text-light);
+            cursor: pointer;
+        }
+
+        /* التحميل */
+        .loading {
+            display: flex;
+            justify-content: center;
+            padding: 40px;
+        }
+
+        .spinner {
+            width: 40px;
+            height: 40px;
+            border: 4px solid var(--rose-light);
+            border-top-color: var(--rose-gold);
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        /* فارغ */
+        .empty-state {
+            text-align: center;
+            padding: 40px;
+            color: var(--text-light);
+        }
+
+        .empty-state .icon { font-size: 4rem; margin-bottom: 15px; opacity: 0.5; }
+
+        /* التصنيفات في الإعدادات */
+        .settings-list { display: flex; flex-direction: column; gap: 10px; }
+
+        .settings-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 15px;
+            background: var(--rose-light);
+            border-radius: 12px;
+            cursor: pointer;
+        }
+
+        .settings-item-text { font-weight: bold; }
+
+        /* مفتاح الوضع الداكن */
+        .theme-toggle {
+            position: fixed;
+            top: 15px;
+            left: 15px;
+            z-index: 101;
+        }
+
+        @media (max-width: 480px) {
+            .products-grid { grid-template-columns: repeat(2, 1fr); gap: 10px; }
+            .product-img { height: 120px; }
+        }
+    </style>
+</head>
+<body>
+    <!-- زرار الوضع الداكن -->
+    <button class="icon-btn theme-toggle" onclick="toggleTheme()" id="themeBtn">🌙</button>
+
+    <!-- شاشة الدخول -->
+    <div class="login-screen" id="loginScreen">
+        <h1>🌸 S&S</h1>
+        <p>نظام المبيعات والمخزون</p>
+        <button class="btn-google" onclick="signInWithGoogle()">ادخل بحساب Google</button>
+    </div>
+
+    <!-- التطبيق الرئيسي -->
+    <div id="app" style="display:none;">
+        <!-- الرأس -->
+        <div class="header">
+            <div class="header-title" id="screenTitle">البيع</div>
+            <div class="header-actions">
+                <button class="icon-btn" onclick="logout()">🚪</button>
+            </div>
+        </div>
+
+        <!-- المحتوى -->
+        <div class="content">
+            <!-- شاشة البيع -->
+            <div class="screen active" id="screen-sale">
+                <div class="search-box">
+                    <input type="text" class="search-input" placeholder="🔍 بحث عن صنف..." id="searchInput" oninput="filterProducts()">
+                </div>
+                <div class="categories-bar" id="categoriesBar"></div>
+                <div class="products-grid" id="productsGrid"></div>
+            </div>
+
+            <!-- شاشة المخزون -->
+            <div class="screen" id="screen-stock">
+                <div class="card">
+                    <div class="card-header">
+                        <div class="card-title">الأصناف</div>
+                        <button class="btn-secondary" onclick="showAddProduct()">+ صنف جديد</button>
+                    </div>
+                    <div id="stockList"></div>
+                </div>
+            </div>
+
+            <!-- شاشة التوريد -->
+            <div class="screen" id="screen-supply">
+                <div class="card">
+                    <div class="card-header">
+                        <div class="card-title">الشحنات</div>
+                        <button class="btn-secondary" onclick="showAddShipment()">+ شحنة جديدة</button>
+                    </div>
+                    <div id="shipmentsList"></div>
+                </div>
+            </div>
+
+            <!-- شاشة التقارير -->
+            <div class="screen" id="screen-reports">
+                <div class="card">
+                    <div class="card-title">ملخص الأرباح</div>
+                    <div id="profitsSummary"></div>
+                </div>
+                <div class="card">
+                    <div class="card-title">قيمة المخزون</div>
+                    <div id="stockValue"></div>
+                </div>
+            </div>
+
+            <!-- شاشة الإعدادات -->
+            <div class="screen" id="screen-settings">
+                <div class="card">
+                    <div class="card-title">البيانات الأساسية</div>
+                    <div class="settings-list">
+                        <div class="settings-item" onclick="showPartners()">
+                            <span class="settings-item-text">👥 الشركاء</span>
+                            <span>←</span>
+                        </div>
+                        <div class="settings-item" onclick="showCategories()">
+                            <span class="settings-item-text">🏷️ التصنيفات</span>
+                            <span>←</span>
+                        </div>
+                        <div class="settings-item" onclick="showSuppliers()">
+                            <span class="settings-item-text">🚚 الموردون</span>
+                            <span>←</span>
+                        </div>
+                        <div class="settings-item" onclick="showUnits()">
+                            <span class="settings-item-text">📦 الوحدات</span>
+                            <span>←</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- سلة المشتريات -->
+        <div class="cart-bar" id="cartBar" style="display:none;" onclick="showCart()">
+            <div>
+                <div class="cart-count" id="cartCount">0</div>
+                <div class="cart-total" id="cartTotal">0 ج.م</div>
+            </div>
+            <div style="font-weight:bold;">إتمام البيع ←</div>
+        </div>
+
+        <!-- التبويبات السفلية -->
+        <div class="bottom-nav">
+            <button class="nav-item active" onclick="switchScreen('sale')">
+                <span class="icon">🛒</span>
+                <span>البيع</span>
+            </button>
+            <button class="nav-item" onclick="switchScreen('stock')">
+                <span class="icon">📦</span>
+                <span>المخزون</span>
+            </button>
+            <button class="nav-item" onclick="switchScreen('supply')">
+                <span class="icon">🚚</span>
+                <span>التوريد</span>
+            </button>
+            <button class="nav-item" onclick="switchScreen('reports')">
+                <span class="icon">📊</span>
+                <span>التقارير</span>
+            </button>
+            <button class="nav-item" onclick="switchScreen('settings')">
+                <span class="icon">⚙️</span>
+                <span>الإعدادات</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- مودال عام -->
+    <div class="modal" id="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <div class="modal-title" id="modalTitle">عنوان</div>
+                <button class="close-btn" onclick="closeModal()">×</button>
+            </div>
+            <div id="modalBody"></div>
+        </div>
+    </div>
+
+    <!-- الجزء 2 والجزء 3 هيتبعوا في الرسائل الجاية -->
+</body>
+</html>
