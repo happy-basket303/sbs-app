@@ -359,7 +359,7 @@ function build(){
   const edits=[],ed={};
   for(const op of list){const d=op.data||{};
     if(op.type==='saleEdit'||op.type==='supplyEdit'||op.type==='expenseEdit')(d.ids||[d.id]).forEach(id=>{const{ids,id:_,...x}=d;ed[id]={...(ed[id]||{}),...x,editBy:op.user};});
-    else if(op.type==='saleVoid')ed[d.id]={...(ed[d.id]||{}),void:true};}
+    else if(op.type==='saleVoid'||op.type==='adjustVoid')ed[d.id]={...(ed[d.id]||{}),void:true};}
   for(const op of list){
     let d=op.data||{};if(ed[d.id]&&(op.type==='sale'||op.type==='supply'||op.type==='expense'))d={...d,...ed[d.id],id:d.id};
     switch(op.type){
@@ -399,7 +399,7 @@ function build(){
       case'hand':St.hand[d.id]={...d,amount:num(d.amount),by:op.user,ts:op.ts,voided:false};break;
       case'expense':St.expenses[d.id]={...d,by:op.user,ts:op.ts,dev:op.dev,voided:false};break;
       case'expenseVoid':if(St.expenses[d.id])St.expenses[d.id].voided=true;break;
-      case'adjust':{const al=takeFIFO(St,d.pid,num(d.qty));St.adjusts.push({...d,by:op.user,ts:op.ts,dev:op.dev,loss:al.pcost,short:al.short});break;}
+      case'adjust':{if(ed[d.id]&&ed[d.id].void)break;const al=takeFIFO(St,d.pid,num(d.qty));St.adjusts.push({...d,by:op.user,ts:op.ts,dev:op.dev,loss:al.pcost,short:al.short});break;}
     }
   }
   for(const op of edits){
@@ -1054,9 +1054,10 @@ function sections(R,click){
   const st=stockRows(),stock_=tbl(['الصنف','الكمية','قيمة بالتكلفة','قيمة بالبيع'],st.map(x=>[esc(x.p.name),qf(x.q),N(x.cost),N(x.sale)]),[1,2,3],['الإجمالي','',N(st.reduce((a,x)=>a+x.cost,0)),N(st.reduce((a,x)=>a+x.sale,0))]);
   const sup=tbl(['الشحنة','التاريخ','المورد','الإجمالي (ج.م)'],R.batches.map(b=>[b.no,b.date,esc(b.sup?nm('sups',b.sup):'—'),N(b.total)]),[3],['الإجمالي','','',N(R.batches.reduce((a,b)=>a+b.total,0))]);
   const exp=tbl(['التاريخ','البيان','المستخدم','المبلغ'],R.exps.sort((a,b)=>a.date<b.date?1:-1).map(e=>[e.date,esc(e.desc),esc(e.by),N(e.amount)]),[3],['الإجمالي','','',N(R.ex)]);
-  const adj=tbl(['التاريخ','الصنف','الكمية','السبب','الخسارة'],R.adj.map(a=>[a.date,esc(nm('products',a.pid)),qf(a.qty),esc(a.reason||''),N(a.loss)]),[2,4],['الإجمالي','','','',N(R.loss)]);
+  const adj=tbl(['التاريخ','الصنف','الكمية','السبب','الخسارة'],R.adj.map(a=>[a.date,esc(nm('products',a.pid)),qf(a.qty),esc(a.reason||'')+(click?` <button class="link" onclick="voidAdjust('${a.id}')">إلغاء</button>`:''),N(a.loss)]),[2,4],['الإجمالي','','','',N(R.loss)]);
   return{sales,stock:stock_,sup,exp,adj,nSales:R.sales.length,nExp:R.exps.length,nAdj:R.adj.length,nSup:R.batches.length,nStock:st.length};
 }
+async function voidAdjust(id){if(!confirm('إلغاء التسوية؟ الكمية هترجع للمخزون.'))return;await addOp('adjustVoid',{id});toast('اتلغت التسوية','ok');}
 function summaryHTML(R){
   const row=(l,v,cls)=>`<div class="stat${cls?' big':''}"><span>${l}</span><span>${egp(v)}</span></div>`;
   return row('المبيعات',R.rev)+row('تكلفة المبيعات',-R.cogs)+row('مجمل الربح',R.gross)+row('المصروفات',-R.ex)+row('خسائر التسوية',-R.loss)+`<div class="stat big"><span>صافي الربح</span><span class="${R.net>=0?'pos':'neg'}">${egp(R.net)}</span></div>`;
