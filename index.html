@@ -112,6 +112,7 @@ summary{cursor:pointer;padding:11px 0;font-weight:600;color:var(--text)}
 .img-preview{width:88px;height:88px;border-radius:8px;object-fit:cover;background:var(--rose-light);display:flex;align-items:center;justify-content:center;font-size:.85rem;color:var(--text-light);margin-bottom:8px}
 @media(min-width:900px){.content{max-width:1000px}.products-grid{grid-template-columns:repeat(4,1fr)}.cart-bar{max-width:972px}}
 /* ===== الشكل الجديد ===== */
+.login-screen{overflow-y:auto;justify-content:safe center}
 h1,h2,.header-title,.modal-title,.sec h2,.card-title,.login-screen h1{font-family:Changa,'IBM Plex Sans Arabic',Tahoma,sans-serif}
 .logo{border-radius:20px;color:var(--on)}
 .btn-google,.btn-primary{color:var(--on);border-radius:16px;min-height:50px;font-weight:700}
@@ -209,7 +210,8 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
   <h1>Happy Basket</h1>
   <p>نظام المبيعات والمخزون</p>
   <input id="localName" class="form-input" style="max-width:280px;margin-bottom:15px;text-align:center;display:none" placeholder="اكتب اسمك">
-  <button class="btn-google" id="loginBtn" onclick="doLogin()">ادخل بحساب Google</button>
+  <div id="authBox" style="display:none;width:100%;max-width:340px;text-align:start"></div>
+  <button class="btn-google" id="loginBtn" onclick="doLogin()">دخول</button>
   <p id="loginNote" style="margin-top:20px;font-size:.85rem"></p>
 </div>
 
@@ -283,10 +285,9 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 <script>
 'use strict';
 /* ============ إعدادات الاتصال (املأها بعد إنشاء Supabase) ============ */
-const CONFIG={SUPABASE_URL:'',SUPABASE_ANON_KEY:''};
+const CONFIG={SUPABASE_URL:'https://eawrkiixyrvixfmzuyvw.supabase.co',SUPABASE_ANON_KEY:'sb_publishable_jMLJoV08eKoNUdxoifOmXg_C9cFIocW'};
 const APP='Happy Basket';
 const LIBS={
-  supabase:'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js',
   xlsx:'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'
 };
 const DEFAULTS={rate:13,markup:30,round:1,serialDigits:3,lowAt:5,genDisc:0};
@@ -310,7 +311,7 @@ function loadScript(url,ms){return new Promise((res,rej)=>{if(document.querySele
 
 /* ============ التخزين المحلي (IndexedDB) ============ */
 let DB=null,OPS=[],S=null,META={only:true,dev:null,cursor:0,me:null,theme:'light',verified:null},ME=null,sb=null;
-function idbOpen(){return new Promise(res=>{try{const rq=indexedDB.open('happy-basket',1);rq.onupgradeneeded=()=>{const d=rq.result;d.createObjectStore('ops',{keyPath:'id'});d.createObjectStore('meta');};rq.onsuccess=()=>{DB=rq.result;res(true)};rq.onerror=()=>res(false);}catch(e){res(false)}});}
+function idbOpen(){return new Promise(res=>{try{const rq=indexedDB.open(LIVE?'happy-basket-live':'happy-basket',1);rq.onupgradeneeded=()=>{const d=rq.result;d.createObjectStore('ops',{keyPath:'id'});d.createObjectStore('meta');};rq.onsuccess=()=>{DB=rq.result;res(true)};rq.onerror=()=>res(false);}catch(e){res(false)}});}
 const idbReq=r=>new Promise((res,rej)=>{r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
 const store=(n,m)=>DB.transaction(n,m||'readonly').objectStore(n);
 async function dbPutMeta(){if(DB)try{await idbReq(store('meta','readwrite').put(META,'meta'));}catch(e){}}
@@ -350,13 +351,17 @@ function takeFIFO(St,pid,qty){
 }
 function build(){
   const list=[...OPS].sort((a,b)=>a.ts<b.ts?-1:a.ts>b.ts?1:(a.id<b.id?-1:1));
-  const St={set:{...DEFAULTS},partners:{},cats:{},sups:{},units:{},products:{},batches:{},sales:[],saleBy:{},hand:{},expenses:{},adjusts:[],lots:{},conflicts:[]};
+  const St={set:{...DEFAULTS},partners:{},cats:{},sups:{},units:{},products:{},batches:{},sales:[],voidSales:[],saleBy:{},hand:{},expenses:{},adjusts:[],lots:{},conflicts:[]};
   const KIND={partner:'partners',cat:'cats',sup:'sups',unit:'units',product:'products'};
   const KN={partner:'الشريك',cat:'التصنيف',sup:'المورد',unit:'الوحدة',product:'الصنف'};
   const cf=(msg,op)=>St.conflicts.push({msg,by:op.user,ts:op.ts,id:op.id});
-  const edits=[];
+  // التعديلات بتتطبق على العملية الأصلية في مكانها، عشان المخزون والتكلفة يتحسبوا صح
+  const edits=[],ed={};
+  for(const op of list){const d=op.data||{};
+    if(op.type==='saleEdit'||op.type==='supplyEdit'||op.type==='expenseEdit')(d.ids||[d.id]).forEach(id=>{const{ids,id:_,...x}=d;ed[id]={...(ed[id]||{}),...x,editBy:op.user};});
+    else if(op.type==='saleVoid')ed[d.id]={...(ed[d.id]||{}),void:true};}
   for(const op of list){
-    const d=op.data||{};
+    let d=op.data||{};if(ed[d.id]&&(op.type==='sale'||op.type==='supply'||op.type==='expense'))d={...d,...ed[d.id],id:d.id};
     switch(op.type){
       case'setting':St.set[d.k]=d.v;break;
       case'save':{
@@ -380,6 +385,7 @@ function build(){
         if(lots.some(l=>l.left<l.qty-1e-9)){cf(`تعذر إلغاء الشحنة ${b.no}: اتباع منها`,op);break;}
         lots.forEach(l=>{l.left=0;l.void=true});b.voided=true;b.voidBy=op.user;break;}
       case'sale':{
+        if(d.void){St.voidSales.push({...d,by:op.user});break;}
         const s={...d,by:op.user,ts:op.ts,dev:op.dev,lines:[],total:0,cost:0,pcost:0,short:0};
         for(const l of d.lines){
           const al=takeFIFO(St,l.pid,num(l.qty)),net=r2(num(l.qty)*num(l.price)*(1-num(l.disc)/100));
@@ -389,7 +395,7 @@ function build(){
         s.total=r2(s.total);s.cost=r2(s.cost);s.pcost=r2(s.pcost);
         if(s.short)cf(`فاتورة ${s.no}: الكمية المتاحة وقت التسجيل مش كفاية (عجز ${qf(s.short)}) — راجع المخزون`,op);
         St.sales.push(s);St.saleBy[s.id]=s;break;}
-      case'saleEdit':case'handVoid':edits.push(op);break;
+      case'handVoid':edits.push(op);break;
       case'hand':St.hand[d.id]={...d,amount:num(d.amount),by:op.user,ts:op.ts,voided:false};break;
       case'expense':St.expenses[d.id]={...d,by:op.user,ts:op.ts,dev:op.dev,voided:false};break;
       case'expenseVoid':if(St.expenses[d.id])St.expenses[d.id].voided=true;break;
@@ -398,8 +404,7 @@ function build(){
   }
   for(const op of edits){
     const d=op.data||{};
-    if(op.type==='handVoid'){if(St.hand[d.id])St.hand[d.id].voided=true;continue;}
-    (d.ids||[]).forEach(id=>{const s=St.saleBy[id];if(!s)return;if(d.seller!==undefined)s.seller=d.seller;if(d.date)s.date=d.date;s.editBy=op.user;});
+    if(St.hand[d.id])St.hand[d.id].voided=true;
   }
   // العهدة: كل بائع معاه تمن اللي باعه ناقص اللي سلّمه
   St.cust={};St.box=0;St.noSeller=[];
@@ -482,23 +487,20 @@ async function syncNow(manual){
     const pend=OPS.filter(o=>!o.synced);
     for(let i=0;i<pend.length;i+=100){
       const ch=pend.slice(i,i+100);
-      const rows=ch.map(o=>({id:o.id,dev:o.dev,ts:o.ts,uname:o.user,email:String(o.email||'').toLowerCase(),type:o.type,data:o.data}));
-      const{error}=await sb.from('ops').upsert(rows,{onConflict:'id',ignoreDuplicates:true});
-      if(error)throw error;
+      await sb.rpc('hb_push',{p_token:META.token,p_rows:ch.map(o=>({id:o.id,dev:o.dev,ts:o.ts,uname:o.user,type:o.type,data:o.data}))});
       ch.forEach(o=>o.synced=1);await dbPutOps(ch);
     }
     let from=Math.max(0,(META.cursor||0)-200),mx=META.cursor||0,got=[];
     const have=new Set(OPS.map(o=>o.id));
     for(;;){
-      const{data,error}=await sb.from('ops').select('*').gt('seq',from).order('seq',{ascending:true}).limit(1000);
-      if(error)throw error;
+      const data=await sb.rpc('hb_pull',{p_token:META.token,p_from:from});
       data.forEach(r=>{mx=Math.max(mx,r.seq);if(!have.has(r.id)){have.add(r.id);got.push({id:r.id,dev:r.dev,ts:r.ts,user:r.uname,email:r.email,type:r.type,data:r.data,synced:1});}});
-      if(data.length<1000)break;from=data[data.length-1].seq;
+      if(data.length<500)break;from=data[data.length-1].seq;
     }
     if(got.length){OPS.push(...got);await dbPutOps(got);build();render();}
     META.cursor=mx;await dbPutMeta();
     lastErr='';setSync('ok');if(manual)toast(got.length?'اتحدّث: '+got.length+' عملية جديدة':'كله متزامن','ok');
-  }catch(e){lastErr=(e&&e.message)||String(e);setSync('err');if(manual)toast('فشلت المزامنة: '+lastErr,'err');}
+  }catch(e){lastErr=(e&&e.message)||String(e);setSync('err');if(lastErr==='bad_session'){kickOut();return;}if(manual)toast('فشلت المزامنة: '+lastErr,'err');}
   finally{syncing=false;renderSyncBadge();}
 }
 
@@ -513,14 +515,11 @@ async function init(){
   window.addEventListener('online',()=>syncNow(false));window.addEventListener('offline',renderSyncBadge);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncNow(false)});
   setInterval(()=>syncNow(false),30000);
-  if(!META.dev)await chooseDevice();
-  const cfg=!!(CONFIG.SUPABASE_URL&&CONFIG.SUPABASE_ANON_KEY);
-  if(cfg){try{await loadScript(LIBS.supabase,7000);sb=window.supabase.createClient(CONFIG.SUPABASE_URL,CONFIG.SUPABASE_ANON_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});}catch(e){sb=null;}}
-  if(cfg){
-    $('loginBtn').textContent='تسجيل الدخول بحساب Google';$('loginBtn').classList.add('g');
-    if(sb){try{const{data}=await sb.auth.getSession();if(data&&data.session){await onSignedIn(data.session.user);return;}}catch(e){}}
-    if(META.me&&META.me.email!=='local'&&META.verified===META.me.email&&!navigator.onLine){ME=META.me;enterApp();return;}
-    if(!sb)$('loginNote').textContent='تعذر تحميل مكتبة الدخول — اتأكد من الإنترنت وحدّث الصفحة';
+  if(!META.dev&&!LIVE)await chooseDevice();
+  if(LIVE){
+    sb={rpc:rpcCall};
+    if(META.token&&META.me&&META.dev){ME=META.me;enterApp();return;}
+    authMode(META.known?'in':'up');
   }else{
     $('loginBtn').textContent='دخول محلي (تجريبي)';$('loginBtn').classList.remove('g');
     $('localName').style.display='block';$('localName').value=(META.me&&META.me.name)||'';
@@ -528,34 +527,45 @@ async function init(){
   }
   $('loginScreen').style.display='flex';
 }
-async function doLogin(){
-  if(!(CONFIG.SUPABASE_URL&&CONFIG.SUPABASE_ANON_KEY)){
-    const n=$('localName').value.trim();if(!n)return toast('اكتب اسمك الأول','warn');
-    ME={email:'local',name:n};META.me=ME;await dbPutMeta();enterApp();return;
-  }
-  if(!sb)return toast('مكتبة الدخول مش محملة — اتأكد من النت','err');
-  const{error}=await sb.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+location.pathname}});
-  if(error)toast('تعذر الدخول: '+error.message,'err');
+const LIVE=!!(CONFIG.SUPABASE_URL&&CONFIG.SUPABASE_ANON_KEY);
+async function rpcCall(fn,args){
+  const r=await fetch(CONFIG.SUPABASE_URL+'/rest/v1/rpc/'+fn,{method:'POST',headers:{'Content-Type':'application/json',apikey:CONFIG.SUPABASE_ANON_KEY},body:JSON.stringify(args)});
+  const j=await r.json().catch(()=>null);if(!r.ok)throw new Error((j&&j.message)||('HTTP '+r.status));return j;
 }
-async function onSignedIn(user){
-  const email=String(user.email||'').toLowerCase();
-  try{
-    const{data,error}=await sb.from('members').select('email').eq('email',email).maybeSingle();
-    if(error)throw error;
-    if(!data){await sb.auth.signOut();$('loginScreen').style.display='flex';$('loginNote').textContent='الإيميل '+email+' مش مسجّل ضمن أعضاء النظام';return;}
-    META.verified=email;
-  }catch(e){
-    if(META.verified!==email){$('loginScreen').style.display='flex';$('loginNote').textContent='تعذر التحقق من الصلاحية — اتأكد من النت وحاول تاني';return;}
+function kickOut(){META.token=null;dbPutMeta();toast('ادخل بحسابك من تاني','warn');setTimeout(()=>location.reload(),1500);}
+const AERR={invite:'كود التسجيل غلط',full:'التلات حسابات اتعملوا خلاص',email:'اكتب إيميل صحيح',pass:'الباسورد لازم 8 حروف أو أرقام على الأقل',name:'اختار اسمك',taken:'الاسم ده اتعمله حساب. لو ده حسابك، ادخل من "دخول"',exists:'الإيميل ده ليه حساب. ادخل من "دخول"',login:'الإيميل أو الباسورد غلط',locked:'محاولات كتير غلط. جرب تاني بعد 10 دقايق'};
+let AM='in',AN='';
+function authMode(m){
+  AM=m;$('localName').style.display='none';$('loginNote').textContent='';const b=$('authBox');b.style.display='block';
+  const em=$('au-e')?$('au-e').value:(META.known||'');
+  b.innerHTML=`<div class="seg"><button type="button" class="${m==='in'?'on':''}" onclick="authMode('in')">دخول</button><button type="button" class="${m==='up'?'on':''}" onclick="authMode('up')">حساب جديد</button></div>
+  ${m==='up'?`<div class="form-label">إنت مين؟</div><div class="sgrid" id="au-n">${['سلمى','سارة','بسمة'].map(n=>`<button type="button" class="sbtn ${AN===n?'on':''}" onclick="AN='${n}';document.querySelectorAll('#au-n .sbtn').forEach(x=>x.classList.toggle('on',x===this))">${n}</button>`).join('')}</div>`:''}
+  <div class="form-group"><label class="form-label" for="au-e">الإيميل</label><input id="au-e" class="form-input" type="email" dir="ltr" autocomplete="username" value="${esc(em)}"></div>
+  <div class="form-group"><label class="form-label" for="au-p">${m==='up'?'اعمل باسورد (8 على الأقل)':'الباسورد'}</label><input id="au-p" class="form-input" type="password" dir="ltr" autocomplete="${m==='up'?'new-password':'current-password'}"></div>
+  ${m==='up'?`<div class="form-group"><label class="form-label" for="au-c">كود التسجيل</label><input id="au-c" class="form-input" dir="ltr" autocomplete="off" autocapitalize="characters" placeholder="XXXX-XXXX-XXXX"></div>`:''}`;
+  $('loginBtn').textContent=m==='up'?'اعمل الحساب وادخل':'دخول';
+}
+async function doLogin(){
+  if(!LIVE){
+    const v=$('localName').value.trim();if(!v)return toast('اكتب اسمك الأول','warn');
+    ME={email:'local',name:v};META.me=ME;await dbPutMeta();enterApp();return;
   }
-  const pr=Object.values(S.partners).find(p=>(p.email||'').toLowerCase()===email);
-  ME={email,name:pr?pr.name:((user.user_metadata&&(user.user_metadata.full_name||user.user_metadata.name))||email)};
-  META.me=ME;await dbPutMeta();enterApp();
+  const e=$('au-e').value.trim(),p=$('au-p').value,b=$('loginBtn'),up=AM==='up',nw=!META.dev;
+  if(up&&!AN)return toast(AERR.name,'warn');if(!e)return toast(AERR.email,'warn');if(!p)return toast('اكتب الباسورد','warn');
+  b.disabled=true;
+  try{
+    const r=up?await sb.rpc('hb_signup',{p_invite:$('au-c').value,p_name:AN,p_email:e,p_pass:p,p_new:nw}):await sb.rpc('hb_login',{p_email:e,p_pass:p,p_new:nw});
+    if(!r.ok){toast(AERR[r.err]||'تعذر الدخول','err');return;}
+    META.token=r.token;META.known=r.email;if(r.dev)META.dev=r.dev;ME={email:r.email,name:r.name};META.me=ME;await dbPutMeta();$('authBox').innerHTML='';enterApp();
+  }catch(x){toast(navigator.onLine?'تعذر الدخول: '+x.message:'لازم نت عشان تدخل','err');}
+  finally{b.disabled=false;}
 }
 function enterApp(){$('loginScreen').style.display='none';$('app').style.display='block';switchScreen('home');syncNow(false);}
 async function logout(){
   const n=pending();if(n&&sb&&!confirm('فيه '+n+' عملية لسه متبعتتش. لو خرجت دلوقتي هتفضل على الجهاز لحد ما تدخل وتتزامن. تكمل؟'))return;
-  if(sb){try{await sb.auth.signOut();}catch(e){}}
-  META.me=null;META.verified=null;await dbPutMeta();ME=null;$('app').style.display='none';$('loginScreen').style.display='flex';
+  if(sb&&!n&&!confirm('خروج من الجهاز ده؟ هتحتاج الإيميل والباسورد عشان تدخل تاني.'))return;
+  if(sb&&META.token)await sb.rpc('hb_logout',{p_token:META.token}).catch(()=>{});
+  META.me=null;META.token=null;await dbPutMeta();location.reload();
 }
 function chooseDevice(){
   return new Promise(res=>{
@@ -832,31 +842,35 @@ function renderSupply(){
     return `<details ${b.voided?'style="opacity:.55"':''}><summary>${b.voided?'<s>':''}${b.no} · ${b.date}${b.sup?' · '+esc(nm('sups',b.sup)):''} — ${fmt(b.total)} ج.م${b.voided?'</s> (ملغاة)':''}</summary>
     <div class="table-container"><table><tr><th>الصنف</th><th class="n">الكمية</th><th class="n">${b.rate===1?'ج.م':'ر.س'}</th><th class="n">تكلفة الوحدة</th><th class="n">سعر البيع</th></tr>${b.items.map(i=>`<tr><td>${esc(nm('products',i.pid))}</td><td class="n">${qf(i.qty)}</td><td class="n">${fmt(i.unitSar)}</td><td class="n">${fmt(i.unitCost)}</td><td class="n">${i.price===''||i.price==null?'—':fmt(i.price)}</td></tr>`).join('')}</table></div>
     <div class="muted" style="margin:8px 0">${b.rate===1?'مشتريات محلية بالجنيه':'سعر الصرف '+b.rate} · ${b.costs&&b.costs.length?b.costs.map(c=>esc(c.name)+' '+fmt(c.amount)).join(' · '):'بدون تكاليف إضافية'} · سجّلها ${esc(b.by)}</div>
-    ${b.voided?'':sold?'<div class="muted" style="margin-bottom:10px">اتباع منها — مينفعش تتلغى (استخدم تسوية المخزون)</div>':`<button class="btn-danger btn-sm" style="margin-bottom:10px" onclick="voidSupply('${b.id}')">إلغاء الشحنة</button>`}</details>`;
+    ${b.voided?'':`<button class="btn-secondary btn-sm" style="margin:0 0 10px 8px" onclick="supplyForm('${b.id}')">تعديل الشحنة</button>`}${b.voided?'':sold?'<div class="muted" style="margin-bottom:10px">اتباع منها، فممكن تتعدّل بس متتلغيش.</div>':`<button class="btn-danger btn-sm" style="margin-bottom:10px" onclick="voidSupply('${b.id}')">إلغاء الشحنة</button>`}</details>`;
   }).join(''):emptyBox('','مفيش شحنات لسه');
   const ex=Object.values(S.expenses).sort((a,b)=>a.date<b.date?1:-1);
-  $('expensesList').innerHTML=ex.length?ex.map(e=>`<div class="item-row" ${e.voided?'style="opacity:.5"':''}><div class="grow"><b>${e.voided?'<s>':''}${esc(e.desc)}${e.voided?'</s>':''}</b><div class="muted">${e.date} · ${esc(e.by)}</div></div><b>${fmt(e.amount)}</b>${e.voided?'':`<button class="btn-danger btn-sm" onclick="voidExpense('${e.id}')">إلغاء</button>`}</div>`).join(''):emptyBox('','مفيش مصروفات');
+  $('expensesList').innerHTML=ex.length?ex.map(e=>`<div class="item-row" ${e.voided?'style="opacity:.5"':''}><div class="grow"><b>${e.voided?'<s>':''}${esc(e.desc)}${e.voided?'</s>':''}</b><div class="muted">${e.date} · ${esc(e.by)}</div></div><b>${fmt(e.amount)}</b>${e.voided?'':`<button class="btn-secondary btn-sm" onclick="expenseForm('${e.id}')">تعديل</button><button class="btn-danger btn-sm" onclick="voidExpense('${e.id}')">إلغاء</button>`}</div>`).join(''):emptyBox('','مفيش مصروفات');
 }
 async function voidSupply(id){if(!confirm('إلغاء الشحنة؟ الكميات بتتشال من المخزون.'))return;if(batchSold(id))return toast('اتباع منها','err');await addOp('supplyVoid',{id});toast('اتلغت','ok');}
 async function voidExpense(id){if(!confirm('إلغاء المصروف؟'))return;await addOp('expenseVoid',{id});}
-function expenseForm(){
-  openModal('مصروف جديد',`<div class="form-group"><label class="form-label">البيان</label><input id="ex-d" class="form-input" placeholder="إيجار، إعلانات، مواصلات..."></div><div class="row"><div class="form-group"><label class="form-label">المبلغ (ج.م)</label><input id="ex-a" class="form-input" inputmode="decimal"></div><div class="form-group"><label class="form-label">التاريخ</label><input id="ex-t" type="date" class="form-input" value="${ymd()}"></div></div><button class="btn-primary" onclick="saveExpense()">حفظ</button>`);
+function expenseForm(id){
+  const e=id?S.expenses[id]:null;openModal(e?'تعديل مصروف':'مصروف جديد',`<div class="form-group"><label class="form-label">البيان</label><input id="ex-d" class="form-input" placeholder="إيجار، إعلانات، مواصلات..." value="${esc(e?e.desc:'')}"></div><div class="row"><div class="form-group"><label class="form-label">المبلغ (ج.م)</label><input id="ex-a" class="form-input" inputmode="decimal" value="${e?e.amount:''}"></div><div class="form-group"><label class="form-label">التاريخ</label><input id="ex-t" type="date" class="form-input" value="${e?e.date:ymd()}"></div></div><button class="btn-primary" onclick="saveExpense('${id||''}')">حفظ</button>`);
 }
-async function saveExpense(){
+async function saveExpense(id){
   const d=$('ex-d').value.trim(),a=num($('ex-a').value);if(!d)return toast('اكتب البيان','warn');if(!(a>0))return toast('اكتب المبلغ','warn');
-  await addOp('expense',{id:uid(),desc:d,amount:a,date:$('ex-t').value||ymd()});closeModal();toast('اتسجل','ok');
+  if(id)await addOp('expenseEdit',{id,desc:d,amount:a,date:$('ex-t').value||ymd()});
+  else await addOp('expense',{id:uid(),desc:d,amount:a,date:$('ex-t').value||ymd()});closeModal();toast('اتسجل','ok');
 }
 
 /* ---- نموذج الشحنة ---- */
 const newItem=()=>({pid:'',qty:'',unitSar:'',specialSar:'',price:'',manual:false});
-function supplyForm(){
+function supplyForm(id){
+  if(id){const b=OPS.find(o=>o.type==='supply'&&o.data.id===id)&&S.batches[id];if(!b)return;
+    const fx=FIXED_COSTS.filter(n=>!(b.costs||[]).some(c=>c.name===n)).map(n=>({name:n,amount:'',alloc:'value',fixed:1}));
+    DRAFT={id,cur:num(b.rate)===1?'EGP':'SAR',date:b.date,sup:b.sup||'',rate:b.rate,items:b.items.map(i=>({pid:i.pid,qty:i.qty,unitSar:i.unitSar,specialSar:i.specialSar==null?'':i.specialSar,price:i.price==null?'':i.price,manual:true})),costs:(b.costs||[]).map(c=>({...c,fixed:FIXED_COSTS.includes(c.name)?1:0})).concat(fx)};renderSupplyForm();return;}
   if(!prods().length)return toast('ضيف أصناف الأول من المخزون','warn');
   DRAFT={cur:'SAR',date:ymd(),sup:'',rate:S.set.rate,items:[newItem()],costs:FIXED_COSTS.map(n=>({name:n,amount:'',alloc:'qty',fixed:1}))};renderSupplyForm();
 }
 function renderSupplyForm(){
   const D=DRAFT,po=sel=>'<option value="">— اختار صنف —</option>'+prods().sort(byName).map(p=>`<option value="${p.id}" ${p.id===sel?'selected':''}>${esc(p.name)}</option>`).join('');
   const al=v=>`<option value="qty" ${v==='qty'?'selected':''}>بالكمية</option><option value="value" ${v==='value'?'selected':''}>بالقيمة</option><option value="equal" ${v==='equal'?'selected':''}>بالتساوي</option>`;
-  openModal('شحنة جديدة',`<div class="seg"><button class="${D.cur==='SAR'?'on':''}" onclick="setCur('SAR')">من السعودية (ريال)</button><button class="${D.cur==='EGP'?'on':''}" onclick="setCur('EGP')">من مصر (جنيه)</button></div><div class="row"><div class="form-group"><label class="form-label">التاريخ</label><input type="date" class="form-input" value="${D.date}" onchange="DRAFT.date=this.value"></div>${D.cur==='EGP'?'':`<div class="form-group"><label class="form-label">سعر الصرف (ر.س→ج.م)</label><input class="form-input" inputmode="decimal" value="${D.rate}" oninput="DRAFT.rate=this.value;recalc()"></div>`}</div>
+  openModal(D.id?'تعديل الشحنة '+S.batches[D.id].no:'شحنة جديدة',`<div class="seg"><button class="${D.cur==='SAR'?'on':''}" onclick="setCur('SAR')">من السعودية (ريال)</button><button class="${D.cur==='EGP'?'on':''}" onclick="setCur('EGP')">من مصر (جنيه)</button></div><div class="row"><div class="form-group"><label class="form-label">التاريخ</label><input type="date" class="form-input" value="${D.date}" onchange="DRAFT.date=this.value"></div>${D.cur==='EGP'?'':`<div class="form-group"><label class="form-label">سعر الصرف (ر.س→ج.م)</label><input class="form-input" inputmode="decimal" value="${D.rate}" oninput="DRAFT.rate=this.value;recalc()"></div>`}</div>
   <div class="form-group"><label class="form-label">المورد</label><select class="form-select" onchange="DRAFT.sup=this.value">${opts('sups',D.sup,'—')}</select></div>
   <div class="card-title" style="font-size:1rem;margin:6px 0">الأصناف</div>
   ${D.items.map((it,i)=>`<div class="line-card"><div style="display:flex;gap:8px;margin-bottom:8px"><select class="form-select" onchange="dset(${i},'pid',this.value)">${po(it.pid)}</select>${D.items.length>1?`<button class="btn-danger btn-sm" onclick="delItem(${i})">✕</button>`:''}</div>
@@ -891,11 +905,14 @@ async function saveSupply(){
   if(!items.length)return toast('ضيف صنف بكمية','warn');
   if(items.some(i=>!(num(i.unitSar)>0)))return toast('اكتب سعر الوحدة لكل صنف','warn');
   if(!(num(D.rate)>0))return toast('اكتب سعر الصرف','warn');
-  const n=OPS.filter(o=>o.type==='supply'&&o.dev===META.dev).length+1,no=META.dev+'-T'+n;
-  await addOp('supply',{id:uid(),no,date:D.date||ymd(),sup:D.sup,rate:num(D.rate),
+  if(D.id){const sold={},nq={};for(const pid in S.lots)S.lots[pid].forEach(l=>{if(l.batch===D.id)sold[pid]=(sold[pid]||0)+l.qty-l.left;});
+    items.forEach(i=>{nq[i.pid]=(nq[i.pid]||0)+num(i.qty)});
+    for(const pid in sold)if((nq[pid]||0)<sold[pid]-1e-9)return toast('اتباع من '+nm('products',pid)+' '+qf(sold[pid])+'، مينفعش الكمية تقل عنها','err');}
+  const n=OPS.filter(o=>o.type==='supply'&&o.dev===META.dev).length+1,no=D.id?S.batches[D.id].no:META.dev+'-T'+n;
+  await addOp(D.id?'supplyEdit':'supply',{id:D.id||uid(),no,date:D.date||ymd(),sup:D.sup,rate:num(D.rate),
     items:items.map(i=>({pid:i.pid,qty:num(i.qty),unitSar:num(i.unitSar),specialSar:i.specialSar===''?'':num(i.specialSar),price:i.price===''?'':num(i.price)})),
     costs:D.costs.filter(c=>num(c.amount)>0&&String(c.name).trim()).map(c=>({name:String(c.name).trim(),amount:num(c.amount),alloc:c.alloc}))});
-  closeModal();toast('اتسجلت الشحنة '+no,'ok');
+  closeModal();toast((D.id?'اتعدّلت':'اتسجلت')+' الشحنة '+no,'ok');
 }
 </script>
 <script>
@@ -936,8 +953,8 @@ let PT=null;
 function showPartners(){
   const rows=lst('partners'),sh=sharesAt(ymd()),tot=sh.reduce((a,x)=>a+x.pct,0);
   openModal('الشركاء والمستخدمين',(rows.length&&Math.abs(tot-100)>0.01?`<div class="alert alert-warning">مجموع النسب النهارده ${fmt(tot,1)}% — المفروض 100%</div>`:'')+
-  (rows.length?rows.map(p=>{const x=sh.find(s=>s.p.id===p.id);return `<div class="item-row"><div class="grow"><b>${esc(p.name)}</b><div class="muted">${esc(p.email||'من غير إيميل')}</div></div><b dir="ltr">${fmt(x?x.pct:0,1)}%</b><button class="btn-secondary btn-sm" onclick="partnerForm('${p.id}')">تعديل</button></div>`}).join(''):emptyBox('','ضيف الشركاء — كل شريك له نسبة مشاركة'))+
-  `<p class="muted" style="margin:10px 0">الإيميل لازم يكون نفس إيميل Google اللي بيدخل بيه، عشان العمليات تتسجل باسمه. نسبة الشريك بتتغيّر بإضافة سطر بتاريخ سريان جديد.</p><button class="btn-primary" onclick="partnerForm()">+ شريك جديد</button>`);
+  (rows.length?rows.map(p=>{const x=sh.find(s=>s.p.id===p.id);return `<div class="item-row"><div class="grow"><b>${esc(p.name)}</b><div class="muted">${esc(p.email||'')}</div></div><b dir="ltr">${fmt(x?x.pct:0,1)}%</b><button class="btn-secondary btn-sm" onclick="partnerForm('${p.id}')">تعديل</button></div>`}).join(''):emptyBox('','ضيف الشركاء — كل شريك له نسبة مشاركة'))+
+  `<p class="muted" style="margin:10px 0">اسم الشريك لازم يكون نفس الاسم المرتبط بكود دخوله. نسبة الشريك بتتغيّر بإضافة سطر بتاريخ سريان جديد.</p><button class="btn-primary" onclick="partnerForm()">+ شريك جديد</button>`);
 }
 function partnerForm(id){
   const p=id?S.partners[id]:null;
@@ -945,7 +962,7 @@ function partnerForm(id){
 }
 function renderPartnerForm(){
   openModal(PT.id?'تعديل شريك':'شريك جديد',`<div class="form-group"><label class="form-label">الاسم</label><input class="form-input" value="${esc(PT.name)}" oninput="PT.name=this.value"></div>
-  <div class="form-group"><label class="form-label">إيميل Google</label><input class="form-input" type="email" dir="ltr" value="${esc(PT.email)}" oninput="PT.email=this.value"></div>
+  <div class="form-group"><label class="form-label">الإيميل (اختياري)</label><input class="form-input" type="email" dir="ltr" value="${esc(PT.email)}" oninput="PT.email=this.value"></div>
   <div class="card-title" style="font-size:1rem;margin:6px 0">نسبة المشاركة</div>
   ${PT.shares.map((s,i)=>`<div class="row" style="margin-bottom:8px;align-items:center"><div><label class="form-label" style="font-size:.78rem">من تاريخ</label><input type="date" class="form-input" value="${s.from}" onchange="PT.shares[${i}].from=this.value"></div><div><label class="form-label" style="font-size:.78rem">النسبة %</label><input class="form-input" inputmode="decimal" value="${esc(s.pct)}" oninput="PT.shares[${i}].pct=this.value"></div>${PT.shares.length>1?`<button class="btn-danger btn-sm" style="flex:none;margin-top:18px" onclick="PT.shares.splice(${i},1);renderPartnerForm()">✕</button>`:''}</div>`).join('')}
   <button class="btn-secondary" style="width:100%;margin-bottom:12px" onclick="PT.shares.push({from:ymd(),pct:''});renderPartnerForm()">+ تغيير نسبة بتاريخ جديد</button>
@@ -1077,15 +1094,36 @@ function invoiceHTML(s){
   return `<h1>${esc(APP)}</h1><div>فاتورة رقم <b>${s.no}</b> — ${s.date}${sellerName(s)?' — البائع: '+esc(sellerName(s)):''}</div>${s.note?`<div>ملاحظة: ${esc(s.note)}</div>`:''}<br>`+
   tbl(['الصنف','الكمية','السعر','خصم %','الإجمالي'],s.lines.map(l=>[esc(nm('products',l.pid)),qf(l.qty),N(l.price),qf(l.disc||0),N(l.net)]),[1,2,3,4],['الإجمالي','','','',N(s.total)]);
 }
+let IE=null;
 function showInvoice(id){
   const s=S.saleBy[id];if(!s)return;
-  openModal('فاتورة '+s.no,`<div class="card">${invoiceHTML(s).replace(/<h1>.*?<\/h1>/,'')}<div class="muted">سجّلها ${esc(s.by)}</div></div><div class="card"><div class="card-title" style="margin-bottom:10px">تعديل البائع والتاريخ</div><div class="row"><div class="form-group"><label class="form-label" for="ie-s">البائع</label><select id="ie-s" class="form-select">${opts('partners',s.seller,'— من غير بائع —')}</select></div><div class="form-group"><label class="form-label" for="ie-d">التاريخ</label><input id="ie-d" type="date" class="form-input" value="${s.date}"></div></div><button class="btn-secondary" style="width:100%" onclick="saveInvEdit('${id}')">حفظ التعديل</button></div><button class="btn-primary" onclick="printInvoice('${id}')">طباعة</button>`);
+  IE={id,seller:s.seller||'',date:s.date,note:s.note||'',lines:s.lines.map(l=>({pid:l.pid,qty:l.qty,price:l.price,disc:l.disc||0}))};drawInvoice();
 }
-async function saveInvEdit(id){
-  const s=S.saleBy[id],seller=$('ie-s').value,date=$('ie-d').value||s.date;
-  if(seller===(s.seller||'')&&date===s.date)return closeModal();
-  await addOp('saleEdit',{ids:[id],seller,date});closeModal();toast('اتعدّلت الفاتورة','ok');
+/* المتاح للصنف جوه الفاتورة = اللي في المخزون + اللي محجوز فيها أصلًا */
+const ieAvail=pid=>stock(pid)+S.saleBy[IE.id].lines.filter(l=>l.pid===pid).reduce((a,l)=>a+num(l.qty)-num(l.short),0);
+const ieTotal=()=>r2(IE.lines.reduce((a,l)=>a+r2(num(l.qty)*num(l.price)*(1-num(l.disc)/100)),0));
+function ieSet(i,k,v){IE.lines[i][k]=v;$('ie-tot').innerHTML=egp(ieTotal());}
+function drawInvoice(){
+  const s=S.saleBy[IE.id];
+  openModal('فاتورة '+s.no,`<div class="row"><div class="form-group"><label class="form-label" for="ie-s">البائع</label><select id="ie-s" class="form-select" onchange="IE.seller=this.value">${opts('partners',IE.seller,'— من غير بائع —')}</select></div><div class="form-group"><label class="form-label" for="ie-d">التاريخ</label><input id="ie-d" type="date" class="form-input" value="${IE.date}" onchange="IE.date=this.value"></div></div>
+  ${IE.lines.map((l,i)=>`<div class="line-card"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:6px"><b>${esc(nm('products',l.pid))}</b>${IE.lines.length>1?`<button class="btn-danger btn-sm" onclick="IE.lines.splice(${i},1);drawInvoice()">حذف</button>`:''}</div>
+  <div class="row"><div><label class="form-label">الكمية</label><input class="form-input" inputmode="decimal" value="${esc(l.qty)}" oninput="ieSet(${i},'qty',this.value)"></div><div><label class="form-label">السعر</label><input class="form-input" inputmode="decimal" value="${esc(l.price)}" oninput="ieSet(${i},'price',this.value)"></div><div><label class="form-label">خصم %</label><input class="form-input" inputmode="decimal" value="${esc(l.disc)}" oninput="ieSet(${i},'disc',this.value)"></div></div></div>`).join('')}
+  <select class="form-select" aria-label="إضافة صنف للفاتورة" style="margin-bottom:12px" onchange="ieAdd(this.value)"><option value="">+ إضافة صنف للفاتورة</option>${prods().filter(p=>stock(p.id)>0&&!IE.lines.some(l=>l.pid===p.id)).sort(byName).map(p=>`<option value="${p.id}">${esc(p.name)} (متاح ${qf(stock(p.id))})</option>`).join('')}</select>
+  <div class="form-group"><label class="form-label" for="ie-n">ملاحظة</label><input id="ie-n" class="form-input" value="${esc(IE.note)}" oninput="IE.note=this.value"></div>
+  <div class="stat big"><span>الإجمالي</span><span id="ie-tot">${egp(ieTotal())}</span></div>
+  <button class="btn-primary" style="margin:10px 0" onclick="saveInvEdit()">حفظ التعديل</button>
+  <div class="row"><button class="btn-secondary" onclick="printInvoice('${IE.id}')">طباعة</button><button class="btn-danger" onclick="voidSale('${IE.id}')">حذف الفاتورة</button></div>
+  <div class="muted" style="margin-top:10px">سجّلها ${esc(s.by)}${s.editBy?' · آخر تعديل '+esc(s.editBy):''}</div>`);
 }
+function ieAdd(pid){if(!pid)return;const p=S.products[pid];IE.lines.push({pid,qty:1,price:p.price||0,disc:discOf(p)});drawInvoice();}
+async function saveInvEdit(){
+  const L=IE.lines.map(l=>({pid:l.pid,qty:num(l.qty),price:r2(num(l.price)),disc:num(l.disc)})),need={};
+  for(const l of L){if(!(l.qty>0))return toast('اكتب كمية لـ '+nm('products',l.pid)+' أو احذفه','warn');if(l.price<0)return toast('السعر غلط','warn');need[l.pid]=(need[l.pid]||0)+l.qty;}
+  const s=S.saleBy[IE.id],had={};s.lines.forEach(l=>{had[l.pid]=(had[l.pid]||0)+num(l.qty)});
+  for(const pid in need)if(need[pid]>(had[pid]||0)&&need[pid]>ieAvail(pid)+1e-9)return toast('المتاح من '+nm('products',pid)+' '+qf(ieAvail(pid))+' بس','err');
+  await addOp('saleEdit',{ids:[IE.id],seller:IE.seller,date:IE.date||s.date,note:IE.note.trim(),lines:L});closeModal();toast('اتعدّلت الفاتورة','ok');
+}
+async function voidSale(id){if(!confirm('حذف الفاتورة؟ الكميات بترجع للمخزون، والمبلغ بيتشال من العهدة والأرباح.'))return;await addOp('saleVoid',{id});closeModal();toast('اتحذفت الفاتورة','ok');}
 function printInvoice(id){const s=S.saleBy[id];if(s)printDoc('فاتورة '+s.no,invoiceHTML(s),false);}
 function printReport(){
   const R=reportData(),X=sections(R,false);
