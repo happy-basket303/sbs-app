@@ -244,6 +244,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
         <div class="card-header"><div class="card-title">الأصناف</div><button class="btn-secondary" onclick="productForm()">+ صنف جديد</button></div>
         <div id="stockSummary"></div>
         <input type="text" class="search-input" placeholder="بحث بالاسم أو الكود..." id="stockSearch" oninput="STOCKQ=this.value;renderStockList()" style="margin-top:10px">
+        <button class="sw" id="stOnly" onclick="toggleSonly()">المتاح فقط<i></i></button>
         <div id="stockList"></div>
       </div>
     </div>
@@ -310,7 +311,7 @@ function toast(msg,type){const w=$('toasts'),t=document.createElement('div');w.t
 function loadScript(url,ms){return new Promise((res,rej)=>{if(document.querySelector('script[data-u="'+url+'"]'))return res();const s=document.createElement('script');s.src=url;s.dataset.u=url;const t=setTimeout(()=>rej(new Error('timeout')),ms||10000);s.onload=()=>{clearTimeout(t);res()};s.onerror=()=>{clearTimeout(t);s.remove();rej(new Error('load'))};document.head.appendChild(s);});}
 
 /* ============ التخزين المحلي (IndexedDB) ============ */
-let DB=null,OPS=[],S=null,META={only:true,dev:null,cursor:0,me:null,theme:'light',verified:null},ME=null,sb=null;
+let DB=null,OPS=[],S=null,META={only:true,sonly:true,bk:'',dev:null,cursor:0,me:null,theme:'light',verified:null},ME=null,sb=null;
 function idbOpen(){return new Promise(res=>{try{const rq=indexedDB.open(LIVE?'happy-basket-live':'happy-basket',1);rq.onupgradeneeded=()=>{const d=rq.result;d.createObjectStore('ops',{keyPath:'id'});d.createObjectStore('meta');};rq.onsuccess=()=>{DB=rq.result;res(true)};rq.onerror=()=>res(false);}catch(e){res(false)}});}
 const idbReq=r=>new Promise((res,rej)=>{r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
 const store=(n,m)=>DB.transaction(n,m||'readonly').objectStore(n);
@@ -351,7 +352,7 @@ function takeFIFO(St,pid,qty){
 }
 function build(){
   const list=[...OPS].sort((a,b)=>a.ts<b.ts?-1:a.ts>b.ts?1:(a.id<b.id?-1:1));
-  const St={set:{...DEFAULTS},partners:{},cats:{},sups:{},units:{},products:{},batches:{},sales:[],voidSales:[],saleBy:{},hand:{},expenses:{},adjusts:[],lots:{},conflicts:[]};
+  const St={set:{...DEFAULTS},partners:{},cats:{},sups:{},units:{},products:{},batches:{},payouts:{},caps:{},sales:[],voidSales:[],saleBy:{},hand:{},expenses:{},adjusts:[],lots:{},conflicts:[]};
   const KIND={partner:'partners',cat:'cats',sup:'sups',unit:'units',product:'products'};
   const KN={partner:'الشريك',cat:'التصنيف',sup:'المورد',unit:'الوحدة',product:'الصنف'};
   const cf=(msg,op)=>St.conflicts.push({msg,by:op.user,ts:op.ts,id:op.id});
@@ -395,26 +396,34 @@ function build(){
         s.total=r2(s.total);s.cost=r2(s.cost);s.pcost=r2(s.pcost);
         if(s.short)cf(`فاتورة ${s.no}: الكمية المتاحة وقت التسجيل مش كفاية (عجز ${qf(s.short)}) — راجع المخزون`,op);
         St.sales.push(s);St.saleBy[s.id]=s;break;}
-      case'handVoid':edits.push(op);break;
+      case'capital':St.caps[d.id]={...d,amount:num(d.amount),by:op.user,ts:op.ts,voided:false};break;
+      case'handVoid':case'payoutVoid':case'capitalVoid':edits.push(op);break;
+      case'payout':St.payouts[d.id]={...d,by:op.user,ts:op.ts,voided:false};break;
       case'hand':St.hand[d.id]={...d,amount:num(d.amount),by:op.user,ts:op.ts,voided:false};break;
       case'expense':St.expenses[d.id]={...d,by:op.user,ts:op.ts,dev:op.dev,voided:false};break;
       case'expenseVoid':if(St.expenses[d.id])St.expenses[d.id].voided=true;break;
-      case'adjust':{if(ed[d.id]&&ed[d.id].void)break;const al=takeFIFO(St,d.pid,num(d.qty));St.adjusts.push({...d,by:op.user,ts:op.ts,dev:op.dev,loss:al.pcost,short:al.short});break;}
+      case'adjust':{if(ed[d.id]&&ed[d.id].void)break;const al=takeFIFO(St,d.pid,num(d.qty));St.adjusts.push({...d,by:op.user,ts:op.ts,dev:op.dev,loss:al.pcost,cost:al.cost,short:al.short});break;}
     }
   }
   for(const op of edits){
     const d=op.data||{};
-    if(St.hand[d.id])St.hand[d.id].voided=true;
+    const m=op.type==='payoutVoid'?St.payouts:op.type==='capitalVoid'?St.caps:St.hand;if(m[d.id])m[d.id].voided=true;
   }
   // العهدة: كل بائع معاه تمن اللي باعه ناقص اللي سلّمه
   St.cust={};St.box=0;St.noSeller=[];
-  const cu=id=>St.cust[id]||(St.cust[id]={sold:0,out:0,got:0,spent:0,held:0});
-  const spend=(who,a)=>{if(!who||!a)return;if(who==='box')St.box-=a;else cu(who).spent+=a;};
+  const cu=id=>St.cust[id]||(St.cust[id]={sold:0,out:0,got:0,spent:0,paid:0,held:0});
+  const spend=(who,a)=>{if(!who||!a)return;if(who==='box')St.box-=a;else if(String(who).startsWith('own:')){const w=who.slice(4);St.cap[w]=(St.cap[w]||0)+a;}else cu(who).spent+=a;};
+  // رأس المال: موجب إضافة وسالب سحب، و at مكان الفلوس نفسها (فاضي لو بضاعة أو رصيد أول)
+  St.cap={};Object.values(St.caps).forEach(c=>{if(c.voided)return;St.cap[c.who]=(St.cap[c.who]||0)+c.amount;if(!c.at)return;if(c.at==='box')St.box+=c.amount;else if(c.amount>0)cu(c.at).got+=c.amount;else cu(c.at).out-=c.amount;});
   St.sales.forEach(s=>{if(s.seller&&St.partners[s.seller])cu(s.seller).sold+=s.total;else St.noSeller.push(s);});
   Object.values(St.hand).forEach(h=>{if(h.voided)return;if(h.from==='box')St.box-=h.amount;else cu(h.from).out+=h.amount;if(h.to==='box')St.box+=h.amount;else cu(h.to).got+=h.amount;});
   Object.values(St.expenses).forEach(e=>{if(!e.voided)spend(e.payer,num(e.amount));});
   Object.values(St.batches).forEach(b=>{if(!b.voided)for(const w in(b.pays||{}))spend(w,num(b.pays[w]));});
-  for(const id in St.cust){const c=St.cust[id];c.spent=r2(c.spent);c.sold=r2(c.sold);c.out=r2(c.out);c.got=r2(c.got);c.held=r2(c.sold+c.got-c.out-c.spent);}
+  // توزيع الأرباح: بيخرج من عهدة اللي معاها الفلوس، وبيتخصم من نصيب اللي استلم
+  St.taken={};
+  Object.values(St.payouts).forEach(p=>{if(p.voided)return;for(const w in(p.parts||{})){const a=num(p.parts[w]);St.taken[w]=r2((St.taken[w]||0)+a);if(p.from==='box')St.box-=a;else cu(p.from).paid+=a;}});
+  for(const id in St.cust){const c=St.cust[id];c.paid=r2(c.paid);c.spent=r2(c.spent);c.sold=r2(c.sold);c.out=r2(c.out);c.got=r2(c.got);c.held=r2(c.sold+c.got-c.out-c.spent-c.paid);}
+  for(const w in St.cap)St.cap[w]=r2(St.cap[w]);
   St.box=r2(St.box);
   St.stock={};St.stockCost={};St.stockTotal=0;St.sold={};
   for(const pid in St.lots){let q=0,c=0;St.lots[pid].forEach(l=>{if(!l.void){q+=l.left;c+=l.left*l.unitCost}});St.stock[pid]=r4(q);St.stockCost[pid]=c;St.stockTotal+=c;}
@@ -614,10 +623,10 @@ function picOf(p){const m=PIC.find(x=>x[0].test(p.name||''))||[0,...PICX];return
 const team=()=>lst('partners');
 function initials(p){const a=String(p.name).trim(),dup=team().some(x=>x.id!==p.id&&String(x.name).trim()[0]===a[0]);return a.slice(0,dup?2:1);}
 function avatar(p,l){const i=Math.max(0,team().findIndex(x=>x.id===p.id));return `<div class="av t${i%5} ${l?'l':''}">${esc(initials(p))}</div>`;}
-const custOf=id=>S.cust[id]||{sold:0,out:0,got:0,spent:0,held:0};
+const custOf=id=>S.cust[id]||{sold:0,out:0,got:0,spent:0,paid:0,held:0};
 const custTeam=()=>Object.values(S.partners).filter(p=>!p.deleted||Math.abs(custOf(p.id).held)>.009).sort(byName);
 const sellerName=s=>s.seller&&S.partners[s.seller]?S.partners[s.seller].name:'';
-const whoName=id=>id==='box'?'الخزنة':nm('partners',id);
+const whoName=id=>id==='box'?'الخزنة':String(id).startsWith('own:')?'جيب '+nm('partners',id.slice(4)):nm('partners',id);
 const normN=s=>String(s||'').trim().replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').toLowerCase();
 const mePartner=()=>{const p=team().find(p=>(p.email&&p.email===ME.email)||normN(p.name)===normN(ME.name));return p?p.id:'';};
 
@@ -649,7 +658,8 @@ function moveHome(k){HM=Math.min(0,HM+k);renderHome();}
 function renderHome(){
   const ym=ymAdd(ymd().slice(0,7),HM),R=reportData({from:ym+'-01',to:ymEnd(ym)}),ps=custTeam(),L=latest().slice(0,4);
   const low=prods().filter(p=>S.lots[p.id]&&stock(p.id)<=lowOf(p)&&stock(p.id)>0).length;
-  $('homeBox').innerHTML=`<div class="hero"><div class="top"><span>مبيعات الشهر</span><span class="mnav"><button onclick="moveHome(-1)" aria-label="الشهر اللي فات">›</button>${monthTitle(ym)}<button onclick="moveHome(1)" aria-label="الشهر اللي بعده" ${HM===0?'disabled':''}>‹</button></span></div>
+  const bk=LIVE&&ME.name==='Happy Basket'&&S.sales.length&&(!META.bk||(Date.now()-new Date(META.bk))/864e5>=7);
+  $('homeBox').innerHTML=`${bk?`<div class="alert alert-warning"><div style="margin-bottom:8px">${META.bk?'آخر نسخة احتياطية '+META.bk:'لسه ما اتاخدتش نسخة احتياطية من الموبايل ده'}. خد نسخة واحفظها على Drive.</div><button class="btn-secondary btn-sm" onclick="exportBackup();renderHome()">خد نسخة دلوقتي</button></div>`:''}<div class="hero"><div class="top"><span>مبيعات الشهر</span><span class="mnav"><button onclick="moveHome(-1)" aria-label="الشهر اللي فات">›</button>${monthTitle(ym)}<button onclick="moveHome(1)" aria-label="الشهر اللي بعده" ${HM===0?'disabled':''}>‹</button></span></div>
   <div class="bigm">${m0(R.rev)} <small>ج.م</small></div><div class="two"><div class="y">صافي الربح<b>${m0(R.net)}</b></div><div>قيمة المخزون<b>${m0(S.stockTotal)}</b></div></div></div>
   ${low?`<button class="alert alert-warning" style="width:100%;border:none;text-align:start;cursor:pointer" onclick="switchScreen('stock')">${low} ${low>10||low<3?'صنف':'أصناف'} قربت تخلص</button>`:''}
   <div class="sec"><h2>معاها كام دلوقتي</h2><button class="link" onclick="switchScreen('custody')">كل التفاصيل</button></div>
@@ -666,11 +676,67 @@ function renderCustody(){
   if(!ps.length){$('custodyBox').innerHTML=`<div class="card">${emptyBox('','ضيف الشركاء الأول، وبعدها كل فاتورة هتتسجل في عهدة اللي باعها.')}<button class="btn-primary" onclick="showPartners()">إضافة الشركاء</button></div>`;return;}
   $('custodyBox').innerHTML=`<div class="hero" style="margin-bottom:14px"><div class="note">فلوس لسه مع الشركاء</div><div class="bigm">${m0(tot)} <small>ج.م</small></div><div class="note">في الخزنة ${m0(S.box)} ج.م</div></div>
   ${no.length?`<div class="alert alert-warning"><div style="margin-bottom:8px">${no.length} فاتورة بقيمة ${m0(noT)} ج.م من غير بائع، ومش محسوبة في العهدة.</div><button class="btn-secondary btn-sm" onclick="assignForm()">حدّد مين باع</button></div>`:''}
-  ${ps.map(p=>{const c=custOf(p.id),all=c.sold+c.got,w=all>0?Math.min(100,Math.max(0,(c.out+c.spent)/all*100)):0;return `<div class="card"><div class="crow">${avatar(p,1)}<div style="flex:1;font-weight:600;font-size:1.08rem">${esc(p.name)}</div><div class="muted">معاها <b class="${c.held<0?'neg':''}" style="font-size:1.35rem;${c.held<0?'':'color:var(--text)'}">${m0(c.held)}</b></div></div>
-  <div class="cbar"><i style="width:${all>0?w:0}%"></i></div><div class="stat"><span>باعت بـ</span><b>${m0(c.sold)}</b></div>${c.got?`<div class="stat"><span>استلمت من غيرها</span><b>${m0(c.got)}</b></div>`:''}<div class="stat"><span>صرفت على بضاعة ومصاريف</span><b>${m0(-c.spent)}</b></div><div class="stat" style="border-bottom:none"><span>سلّمت لغيرها</span><b>${m0(-c.out)}</b></div>${c.held<-.009?`<div class="alert alert-warning" style="margin:8px 0 0">صرفت أكتر من اللي معاها. سجّلوا تسليم فلوس ليها من اللي ادّاها الفلوس.</div>`:''}</div>`;}).join('')}
+  ${ps.map(p=>{const c=custOf(p.id),all=c.sold+c.got,w=all>0?Math.min(100,Math.max(0,(c.out+c.spent+c.paid)/all*100)):0;return `<div class="card"><div class="crow">${avatar(p,1)}<div style="flex:1;font-weight:600;font-size:1.08rem">${esc(p.name)}</div><div class="muted">معاها <b class="${c.held<0?'neg':''}" style="font-size:1.35rem;${c.held<0?'':'color:var(--text)'}">${m0(c.held)}</b></div></div>
+  <div class="cbar"><i style="width:${all>0?w:0}%"></i></div><div class="stat"><span>باعت بـ</span><b>${m0(c.sold)}</b></div>${c.got?`<div class="stat"><span>استلمت من غيرها</span><b>${m0(c.got)}</b></div>`:''}<div class="stat"><span>صرفت على بضاعة ومصاريف</span><b>${m0(-c.spent)}</b></div><div class="stat" style="border-bottom:none"><span>سلّمت لغيرها</span><b>${m0(-c.out)}</b></div>${c.paid?`<div class="stat" style="border-bottom:none"><span>أرباح اتوزعت منها</span><b>${m0(-c.paid)}</b></div>`:''}${c.held<-.009?`<div class="alert alert-warning" style="margin:8px 0 0">صرفت أكتر من اللي معاها. سجّلوا تسليم فلوس ليها من اللي ادّاها الفلوس.</div>`:''}</div>`;}).join('')}
   <button class="btn-primary" style="margin-bottom:18px" onclick="handForm()">سجّل تسليم فلوس</button>
+  ${profitCard()}
   ${hs.length?`<div class="sec"><h2>حركة الفلوس</h2></div><div class="card" style="padding:4px 16px">${hs.map(h=>`<div class="inv" style="cursor:default;${h.voided?'opacity:.5':''}"><span class="grow"><span class="t" style="display:block">من ${esc(whoName(h.from))} إلى ${esc(whoName(h.to))}</span><span class="muted">${h.date}${h.note?' · '+esc(h.note):''}${h.voided?' · ملغي':''}</span></span><b>${m0(h.amount)}</b>${h.voided?'':`<button class="btn-danger btn-sm" onclick="voidHand('${h.id}')">إلغاء</button>`}</div>`).join('')}</div>`:''}`;
 }
+/* ---- توزيع الأرباح ---- */
+function profitDue(){const R=reportData({from:'',to:''});return{net:R.net,rows:R.dist.map(d=>{const t=S.taken[d.p.id]||0,cap=S.cap[d.p.id]||0;return{p:d.p,share:r2(d.profit),taken:t,left:r2(d.profit-t),cap,due:r2(cap+d.profit-t)};})};}
+/* الموجود (فلوس + بضاعة) لازم يساوي حقوق الشركاء. الفرق = حاجة اتسجلت من غير تحديد دفع مين */
+function ledgerGap(D){
+  const cash=r2(Object.values(S.cust).reduce((a,c)=>a+c.held,0)+S.box),sp=S.sales.reduce((a,s)=>a+s.pcost-s.cost,0)+S.adjusts.reduce((a,x)=>a+x.loss-x.cost,0);
+  return{cash,gap:r2(cash+S.stockTotal-D.rows.reduce((a,x)=>a+x.due,0)-sp)};
+}
+function profitCard(){
+  const D=profitDue(),G=ledgerGap(D),ps=Object.values(S.payouts).sort((a,b)=>a.date<b.date?1:a.date>b.date?-1:a.ts<b.ts?1:-1),cs=Object.values(S.caps).sort((a,b)=>a.date<b.date?1:a.date>b.date?-1:a.ts<b.ts?1:-1),sum=k=>r2(D.rows.reduce((a,x)=>a+x[k],0));
+  return `<div class="card"><div class="card-title" style="margin-bottom:8px">كل واحدة ليها كام في المشروع</div>
+  ${D.rows.map(x=>`<details style="margin:0 0 8px"><summary style="display:flex;justify-content:space-between"><span>${esc(x.p.name)}</span><b>${m0(x.due)}</b></summary><div class="stat"><span>رأس المال</span><b>${m0(x.cap)}</b></div><div class="stat"><span>نصيبها من الربح</span><b>${m0(x.share)}</b></div><div class="stat" style="border-bottom:none"><span>أرباح خدتها</span><b>${m0(-x.taken)}</b></div></details>`).join('')}
+  <div class="muted" style="margin:8px 0">الموجود: ${m0(G.cash)} فلوس + ${m0(S.stockTotal)} بضاعة = <b>${m0(r2(G.cash+S.stockTotal))}</b></div>
+  ${Math.abs(G.gap)>1?`<div class="alert alert-warning">فيه فرق ${m0(G.gap)} ج.م. غالبًا شحنة أو مصروف مش محدد اتدفع منين، أو فاتورة من غير بائع.</div>`:''}
+  <div class="stat"><span>صافي الربح من الأول</span><b>${m0(D.net)}</b></div><div class="stat big"><span>أرباح لسه ما اتوزعتش</span><span>${m0(sum('left'))}</span></div>
+  <div class="row" style="margin-top:12px"><button class="btn-secondary" onclick="payoutForm()">وزّع أرباح</button><button class="btn-secondary" onclick="capForm(1)">رأس المال</button></div>
+  ${cs.length?`<details><summary>حركة رأس المال (${cs.length})</summary>${cs.map(c=>`<div class="inv" style="cursor:default;${c.voided?'opacity:.5':''}"><span class="grow"><span class="t" style="display:block">${esc(nm('partners',c.who))}${c.voided?' · ملغي':''}</span><span class="muted">${c.date}${c.note?' · '+esc(c.note):''}</span></span><b>${m0(c.amount)}</b>${c.voided?'':`<button class="btn-danger btn-sm" onclick="voidCap('${c.id}')">إلغاء</button>`}</div>`).join('')}</details>`:''}
+  ${ps.length?`<details style="margin-bottom:0"><summary>التوزيعات (${ps.length})</summary>${ps.map(p=>`<div class="inv" style="cursor:default;${p.voided?'opacity:.5':''}"><span class="grow"><span class="t" style="display:block">${m0(r2(Object.values(p.parts||{}).reduce((a,x)=>a+num(x),0)))} ج.م${p.voided?' · ملغي':''}</span><span class="muted">${p.date} · من ${esc(whoName(p.from))} · ${Object.entries(p.parts||{}).map(([w,a])=>esc(nm('partners',w))+' '+fmt(a)).join('، ')}</span></span>${p.voided?'':`<button class="btn-danger btn-sm" onclick="voidPayout('${p.id}')">إلغاء</button>`}</div>`).join('')}</details>`:''}</div>`;
+}
+/* إضافة أو سحب رأس مال كاش */
+function capForm(sg){
+  const hs=custTeam().map(p=>({id:p.id,n:p.name})).concat({id:'box',n:'الخزنة'}).sort((a,b)=>heldBy(b.id)-heldBy(a.id)),me=mePartner();
+  openModal('رأس المال',`<div class="seg"><button class="${sg>0?'on':''}" onclick="capForm(1)">إضافة</button><button class="${sg<0?'on':''}" onclick="capForm(-1)">سحب</button></div>
+  <div class="form-group"><label class="form-label" for="cp-w">${sg>0?'مين حطت فلوس':'مين سحبت فلوس'}</label><select id="cp-w" class="form-select">${team().map(p=>`<option value="${p.id}" ${p.id===me?'selected':''}>${esc(p.name)}</option>`).join('')}</select></div>
+  <div class="form-group"><label class="form-label" for="cp-a">${sg>0?'الفلوس راحت مع مين':'الفلوس خرجت من عند مين'}</label><select id="cp-a" class="form-select">${hs.map(h=>`<option value="${h.id}">${esc(h.n)} (${fmt(heldBy(h.id))})</option>`).join('')}</select></div>
+  <div class="row"><div class="form-group"><label class="form-label" for="cp-m">المبلغ (ج.م)</label><input id="cp-m" class="form-input" inputmode="decimal"></div><div class="form-group"><label class="form-label" for="cp-d">التاريخ</label><input id="cp-d" type="date" class="form-input" value="${ymd()}"></div></div>
+  <div class="form-group"><label class="form-label" for="cp-n">ملاحظة</label><input id="cp-n" class="form-input" placeholder="اختياري"></div>
+  <p class="muted" style="margin-bottom:12px">لو اشترت بضاعة أو دفعت مصروف من جيبها، سجّلوه في الشحنة أو المصروف "من جيبها" ومتسجلوهوش هنا.</p><button class="btn-primary" onclick="saveCap(${sg})">تسجيل</button>`);
+}
+async function saveCap(sg){
+  const a=r2(num($('cp-m').value)),at=$('cp-a').value;if(!(a>0))return toast('اكتب المبلغ','warn');
+  if(sg<0&&a>heldBy(at)+.009)return toast('اللي مع '+whoName(at)+' '+fmt(heldBy(at))+' بس','err');
+  await addOp('capital',{id:uid(),who:$('cp-w').value,at,amount:a*sg,date:$('cp-d').value||ymd(),note:$('cp-n').value.trim()});closeModal();toast('اتسجل','ok');
+}
+async function voidCap(id){if(!confirm('إلغاء الحركة دي من رأس المال؟'))return;await addOp('capitalVoid',{id});toast('اتلغت','ok');}
+const heldBy=w=>w==='box'?S.box:custOf(w).held;
+function payoutForm(){
+  const D=profitDue(),hs=custTeam().map(p=>({id:p.id,n:p.name})).concat({id:'box',n:'الخزنة'}).sort((a,b)=>heldBy(b.id)-heldBy(a.id)),left=r2(D.rows.reduce((a,x)=>a+x.left,0));
+  openModal('توزيع أرباح',`<div class="hint" style="margin:0 0 14px">لسه ما اتوزعش <b>${fmt(left)}</b>. اللي هيتوزع بيخرج من فلوس المشروع، فسيبوا اللي يكفي البضاعة الجاية.</div>
+  <div class="form-group"><label class="form-label" for="po-f">الفلوس هتخرج من عند</label><select id="po-f" class="form-select">${hs.map(h=>`<option value="${h.id}">${esc(h.n)} (${fmt(heldBy(h.id))})</option>`).join('')}</select></div>
+  <div class="row"><div class="form-group"><label class="form-label" for="po-t">إجمالي المبلغ</label><input id="po-t" class="form-input" inputmode="decimal" oninput="payoutSplit()"></div><div class="form-group"><label class="form-label" for="po-d">التاريخ</label><input id="po-d" type="date" class="form-input" value="${ymd()}"></div></div>
+  ${D.rows.map(x=>`<div class="row" style="align-items:center;margin-bottom:8px"><label for="po-${x.p.id}">${esc(x.p.name)}<br><span class="muted">باقي ليها ${fmt(x.left)}</span></label><input id="po-${x.p.id}" class="form-input po-i" data-p="${x.p.id}" inputmode="decimal" placeholder="0" oninput="payoutSum()"></div>`).join('')}
+  <div class="form-group"><label class="form-label" for="po-n">ملاحظة</label><input id="po-n" class="form-input" placeholder="اختياري"></div><button class="btn-primary" onclick="savePayout()">سجّل التوزيع</button>`);
+}
+/* التقسيم حسب نسب الشركاء النهارده، وفرق القروش على آخر واحدة */
+function payoutSplit(){const t=r2(num($('po-t').value)),sh=sharesAt(ymd());let rest=t;sh.forEach((x,i)=>{const e=$('po-'+x.p.id);if(!e)return;const a=i===sh.length-1?r2(rest):r2(t*x.w);rest-=a;e.value=t?a:'';});}
+function payoutSum(){$('po-t').value=r2([...document.querySelectorAll('.po-i')].reduce((a,e)=>a+num(e.value),0));}
+async function savePayout(){
+  const parts={},from=$('po-f').value;let neg=false;document.querySelectorAll('.po-i').forEach(e=>{const a=r2(num(e.value));if(a<0)neg=true;if(a>0)parts[e.dataset.p]=a;});
+  const t=r2(Object.values(parts).reduce((a,x)=>a+x,0));if(neg)return toast('المبلغ مينفعش يكون بالسالب','warn');if(!(t>0))return toast('اكتب المبلغ','warn');
+  if(t>heldBy(from)+.009)return toast('اللي مع '+whoName(from)+' '+fmt(heldBy(from))+' بس','err');
+  const over=profitDue().rows.filter(x=>(parts[x.p.id]||0)>x.left+.009).map(x=>x.p.name);
+  if(over.length&&!confirm(over.join(' و')+' هتاخد أكتر من نصيبها في الربح، والزيادة دي من رأس المال. تكمل؟'))return;
+  await addOp('payout',{id:uid(),from,parts,date:$('po-d').value||ymd(),note:$('po-n').value.trim()});closeModal();toast('اتسجل التوزيع','ok');
+}
+async function voidPayout(id){if(!confirm('إلغاء التوزيع ده؟ المبلغ هيرجع لعهدة اللي خرج من عندها.'))return;await addOp('payoutVoid',{id});toast('اتلغى','ok');}
 function handForm(){
   const me=mePartner(),ps=custTeam(),o=(sel,box)=>(box?`<option value="box" ${sel==='box'?'selected':''}>الخزنة</option>`:'')+ps.map(p=>`<option value="${p.id}" ${p.id===sel?'selected':''}>${esc(p.name)} (معاها ${fmt(custOf(p.id).held)})</option>`).join('');
   const from=me||(ps.slice().sort((a,b)=>custOf(b.id).held-custOf(a.id).held)[0]||{}).id;
@@ -768,7 +834,8 @@ function cartDel(pid){delete CART[pid];renderGrid();if(cartLines().length)showCa
 async function confirmSale(){
   const ls=cartLines();if(!ls.length)return toast('السلة فاضية','warn');
   if(team().length&&!SALE.seller)return toast('اختار مين اللي باع','warn');
-  for(const[pid,c]of ls){if(c.qty>stock(pid))return toast('الكمية أكبر من المتاح في '+S.products[pid].name,'err');if(!(c.price>0))return toast('اكتب سعر لـ '+S.products[pid].name,'warn');}
+  for(const[pid,c]of ls){if(c.qty>stock(pid))return toast('الكمية أكبر من المتاح في '+S.products[pid].name,'err');if(c.price<0)return toast('السعر غلط','warn');}
+  const free=ls.filter(([,c])=>!(lineNet(c)>0)).map(([pid])=>S.products[pid].name);if(free.length&&!confirm(free.join(' و')+' هتخرج هدية من غير فلوس، وتكلفتها هتتخصم من الربح. تكمل؟'))return;
   const n=OPS.filter(o=>o.type==='sale'&&o.dev===META.dev).length+1,no=META.dev+'-'+String(n).padStart(4,'0');
   await addOp('sale',{id:uid(),no,date:$('saleDate').value||ymd(),note:$('saleNote').value.trim(),seller:SALE.seller||'',lines:ls.map(([pid,c])=>({pid,qty:c.qty,price:r2(c.price),disc:c.disc||0}))});
   CART={};SALE={seller:SALE.seller};renderGrid();const s=S.sales.find(x=>x.no===no);
@@ -781,8 +848,10 @@ function renderStock(){
   $('stockSummary').innerHTML=`<div class="stat"><span>عدد الأصناف</span><b>${ps.length}</b></div><div class="stat big"><span>قيمة المخزون (بالتكلفة)</span><span>${egp(S.stockTotal)}</span></div>`;
   renderStockList();
 }
+function toggleSonly(){META.sonly=!META.sonly;dbPutMeta();renderStockList();}
 function renderStockList(){
-  const q=STOCKQ.trim().toLowerCase();let l=prods().sort(byName);if(q)l=l.filter(p=>(p.name+' '+(p.code||'')).toLowerCase().includes(q));
+  const q=STOCKQ.trim().toLowerCase();$('stOnly').classList.toggle('on',!!META.sonly);$('stOnly').setAttribute('aria-pressed',!!META.sonly);
+  let l=prods().filter(p=>!META.sonly||q||stock(p.id)>0).sort(byName);if(q)l=l.filter(p=>(p.name+' '+(p.code||'')).toLowerCase().includes(q));
   $('stockList').innerHTML=l.length?l.map(p=>{
     const st=stock(p.id),avg=st?S.stockCost[p.id]/st:0,low=S.lots[p.id]&&st<=lowOf(p);
     return `<div class="item-row">${p.img?`<img src="${p.img}" class="thumb" alt="">`:`<div class="thumb ${picOf(p).t}">${picOf(p).svg}</div>`}<div class="grow"><b>${esc(p.name)}</b><div class="muted">${esc(p.code||'')} · ${esc(nm('cats',p.cat))}</div><div class="muted">سعر ${fmt(p.price||0)} · تكلفة ${fmt(avg)}</div></div>
@@ -850,7 +919,7 @@ function renderSupply(){
   const ex=Object.values(S.expenses).sort((a,b)=>a.date<b.date?1:-1);
   $('expensesList').innerHTML=ex.length?ex.map(e=>`<div class="item-row" ${e.voided?'style="opacity:.5"':''}><div class="grow"><b>${e.voided?'<s>':''}${esc(e.desc)}${e.voided?'</s>':''}</b><div class="muted">${e.date} · ${e.payer?'من '+esc(whoName(e.payer)):esc(e.by)}</div></div><b>${fmt(e.amount)}</b>${e.voided?'':`<button class="btn-secondary btn-sm" onclick="expenseForm('${e.id}')">تعديل</button><button class="btn-danger btn-sm" onclick="voidExpense('${e.id}')">إلغاء</button>`}</div>`).join(''):emptyBox('','مفيش مصروفات');
 }
-const payOpts=sel=>`<option value="">من بره فلوس البيع</option>`+team().map(p=>`<option value="${p.id}" ${p.id===sel?'selected':''}>من الفلوس اللي مع ${esc(p.name)}</option>`).join('')+`<option value="box" ${sel==='box'?'selected':''}>من الخزنة</option>`;
+const payOpts=sel=>`<option value="" ${sel?'':'selected'}>اختار</option>`+team().map(p=>`<option value="${p.id}" ${p.id===sel?'selected':''}>من الفلوس اللي مع ${esc(p.name)}</option>`).join('')+team().map(p=>`<option value="own:${p.id}" ${'own:'+p.id===sel?'selected':''}>من جيب ${esc(p.name)} (رأس مال)</option>`).join('')+`<option value="box" ${sel==='box'?'selected':''}>من الخزنة</option>`;
 async function voidSupply(id){if(!confirm('إلغاء الشحنة؟ الكميات بتتشال من المخزون.'))return;if(batchSold(id))return toast('اتباع منها','err');await addOp('supplyVoid',{id});toast('اتلغت','ok');}
 async function voidExpense(id){if(!confirm('إلغاء المصروف؟'))return;await addOp('expenseVoid',{id});}
 function expenseForm(id){
@@ -858,6 +927,7 @@ function expenseForm(id){
 }
 async function saveExpense(id){
   const d=$('ex-d').value.trim(),a=num($('ex-a').value);if(!d)return toast('اكتب البيان','warn');if(!(a>0))return toast('اكتب المبلغ','warn');
+  if(team().length&&!$('ex-p').value)return toast('اختار اتدفع منين','warn');
   if(id)await addOp('expenseEdit',{id,payer:$('ex-p').value,desc:d,amount:a,date:$('ex-t').value||ymd()});
   else await addOp('expense',{id:uid(),payer:$('ex-p').value,desc:d,amount:a,date:$('ex-t').value||ymd()});closeModal();toast('اتسجل','ok');
 }
@@ -886,9 +956,11 @@ function renderSupplyForm(){
   ${D.costs.map((c,i)=>`<div class="row" style="margin-bottom:8px;align-items:center">${c.fixed?`<div style="font-weight:bold;padding:0 4px">${esc(c.name)}</div>`:`<input class="form-input" placeholder="بند" value="${esc(c.name)}" oninput="cset(${i},'name',this.value)">`}<input class="form-input" inputmode="decimal" placeholder="0" value="${esc(c.amount)}" oninput="cset(${i},'amount',this.value)"><select class="form-select" onchange="cset(${i},'alloc',this.value)">${al(c.alloc)}</select>${c.fixed?'':`<button class="btn-danger btn-sm" style="flex:none" onclick="delCost(${i})">✕</button>`}</div>`).join('')}
   <button class="btn-secondary" style="width:100%;margin-bottom:12px" onclick="addCost()">+ بند تكلفة إضافي</button>
   <div class="stat big"><span>إجمالي الشحنة</span><span id="supTotal">—</span></div>
-  ${team().length?`<details ${Object.values(D.pays).some(x=>num(x))?'open':''}><summary>اتدفع كام منها من فلوس البيع؟</summary>${team().map(p=>({id:p.id,name:'من اللي مع '+p.name})).concat({id:'box',name:'من الخزنة'}).map(p=>`<div class="row" style="align-items:center;margin-bottom:8px"><span>${esc(p.name)}</span><input class="form-input" inputmode="decimal" placeholder="0" aria-label="${esc(p.name)}" value="${esc(D.pays[p.id]||'')}" oninput="DRAFT.pays['${p.id}']=this.value"></div>`).join('')}<div class="muted" style="padding-bottom:10px">المبلغ ده بيتخصم من عهدتها. اللي اتدفع من جيبها متكتبهوش.</div></details>`:''}<button class="btn-primary" style="margin-top:12px" onclick="saveSupply()">حفظ الشحنة</button>`);
+  ${team().length?`<details ${D.id?'':'open'}><summary>اتدفعت منين؟</summary><div class="row muted" style="margin-bottom:6px"><span></span><span>من فلوس البيع</span><span>من جيبها</span></div>${team().map(p=>`<div class="row" style="align-items:center;margin-bottom:8px"><span>${esc(p.name)}</span>${[p.id,'own:'+p.id].map((k,n)=>`<input class="form-input" inputmode="decimal" placeholder="0" aria-label="${esc(p.name)} ${n?'من جيبها':'من فلوس البيع'}" value="${esc(D.pays[k]||'')}" oninput="DRAFT.pays['${k}']=this.value;payLeft()">`).join('')}</div>`).join('')}<div class="row" style="align-items:center;margin-bottom:8px"><span>الخزنة</span><input class="form-input" inputmode="decimal" placeholder="0" aria-label="الخزنة" value="${esc(D.pays.box||'')}" oninput="DRAFT.pays.box=this.value;payLeft()"><span></span></div><div class="muted" id="payLeft" style="padding-bottom:10px"></div></details>`:''}<button class="btn-primary" style="margin-top:12px" onclick="saveSupply()">حفظ الشحنة</button>`);
   recalc();
 }
+const paySum=()=>r2(Object.values(DRAFT.pays).reduce((a,x)=>a+num(x),0));
+function payLeft(){const e=$('payLeft');if(!e)return 0;const c=computeBatch({rate:DRAFT.rate,items:DRAFT.items.filter(i=>i.pid),costs:DRAFT.costs}),l=r2(c.total-paySum());e.innerHTML=DRAFT.id?'اللي اتدفع من جيبهم في الشحنات القديمة متسجل في رأس المال أصلًا.':Math.abs(l)<.5?'متحدد بالكامل':l>0?'فاضل مش محدد: '+egp(l):'المكتوب أكتر من إجمالي الشحنة بـ '+egp(-l);return l;}
 function setCur(c){DRAFT.cur=c;DRAFT.rate=c==='EGP'?1:S.set.rate;renderSupplyForm();}
 function dset(i,k,v){const it=DRAFT.items[i];it[k]=v;if(k==='price')it.manual=true;if(k==='pid'){it.manual=false;}recalc();}
 function cset(i,k,v){DRAFT.costs[i][k]=v;recalc();}
@@ -903,13 +975,14 @@ function recalc(){
     const r=c.items[k++];if(u)u.textContent=r.unitCost>0?fmt(r.unitCost)+' ج.م':'—';
     if(!it.manual){const p=S.products[it.pid];it.price=r.unitCost>0?priceFrom(r.unitCost,markupOf(p,S.set),S.set):'';const e=$('sp-'+i);if(e)e.value=it.price;}
   });
-  const t=$('supTotal');if(t)t.textContent=fmt(c.total)+' ج.م';
+  const t=$('supTotal');if(t)t.textContent=fmt(c.total)+' ج.م';payLeft();
 }
 async function saveSupply(){
   const D=DRAFT,items=D.items.filter(i=>i.pid&&num(i.qty)>0);
   if(!items.length)return toast('ضيف صنف بكمية','warn');
   if(items.some(i=>!(num(i.unitSar)>0)))return toast('اكتب سعر الوحدة لكل صنف','warn');
   if(!(num(D.rate)>0))return toast('اكتب سعر الصرف','warn');
+  if(!D.id&&team().length){const l=payLeft();if(l<-.5)return toast('المدفوع أكتر من إجمالي الشحنة','warn');if(l>.5&&!confirm('فاضل '+fmt(l)+' ج.م من الشحنة مش محدد اتدفعوا منين، وحسابات الشركاء هتظهر فيها فرق. تكمل؟'))return;}
   if(D.id){const sold={},nq={};for(const pid in S.lots)S.lots[pid].forEach(l=>{if(l.batch===D.id)sold[pid]=(sold[pid]||0)+l.qty-l.left;});
     items.forEach(i=>{nq[i.pid]=(nq[i.pid]||0)+num(i.qty)});
     for(const pid in sold)if((nq[pid]||0)<sold[pid]-1e-9)return toast('اتباع من '+nm('products',pid)+' '+qf(sold[pid])+'، مينفعش الكمية تقل عنها','err');}
@@ -1026,7 +1099,7 @@ function showConflicts(){
 }
 function exportBackup(){
   const blob=new Blob([JSON.stringify(OPS.map(o=>{const{synced,...r}=o;return r}))],{type:'application/json'}),a=document.createElement('a');
-  a.href=URL.createObjectURL(blob);a.download='HappyBasket-backup-'+ymd()+'.json';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),8000);toast('اتصدّرت نسخة بـ '+OPS.length+' عملية','ok');
+  a.href=URL.createObjectURL(blob);a.download='HappyBasket-backup-'+ymd()+'.json';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),8000);META.bk=ymd();dbPutMeta();toast('اتصدّرت نسخة بـ '+OPS.length+' عملية','ok');
 }
 async function importBackup(inp){
   const f=inp.files&&inp.files[0];inp.value='';if(!f)return;
@@ -1174,7 +1247,8 @@ async function exportXlsx(){
   const er=[['التاريخ','البيان','المبلغ','المستخدم']];R.exps.forEach(e=>er.push([e.date,e.desc,num(e.amount),e.by]));
   const ne=er.length;er.push(['الإجمالي','',F(`SUM(C2:C${ne})`,sc(er,2)),'']);mk('المصروفات',er,ne);
   // العهدة
-  const cr=[['الشريك','باع بـ','استلم','سلّم','صرف من فلوس البيع','معاه']];custTeam().forEach((p,i)=>{const c=custOf(p.id),n=i+2;cr.push([p.name,c.sold,c.got,c.out,c.spent,F(`B${n}+C${n}-D${n}-E${n}`,c.held)]);});cr.push(['الخزنة','','','','',S.box]);mk('العهدة',cr);
+  const cr=[['الشريك','باع بـ','استلم','سلّم','صرف من فلوس البيع','أرباح اتوزعت','معاه']];custTeam().forEach((p,i)=>{const c=custOf(p.id),n=i+2;cr.push([p.name,c.sold,c.got,c.out,c.spent,c.paid,F(`B${n}+C${n}-D${n}-E${n}-F${n}`,c.held)]);});cr.push(['الخزنة','','','','','',S.box]);mk('العهدة',cr);
+  const pr=[['الشريك','رأس المال','نصيب الربح','أرباح خدتها','ليها كام']];profitDue().rows.forEach((x,i)=>{const n=i+2;pr.push([x.p.name,x.cap,x.share,x.taken,F(`B${n}+C${n}-D${n}`,x.due)]);});mk('حساب الشركاء',pr);
   wb.Workbook={Views:[{RTL:true}]};
   XLSX.writeFile(wb,'HappyBasket-'+ymd()+'.xlsx');toast('اتصدّر ملف Excel','ok');
 }
