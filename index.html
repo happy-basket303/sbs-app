@@ -533,13 +533,13 @@ async function rpcCall(fn,args){
   const j=await r.json().catch(()=>null);if(!r.ok)throw new Error((j&&j.message)||('HTTP '+r.status));return j;
 }
 function kickOut(){META.token=null;dbPutMeta();toast('ادخل بحسابك من تاني','warn');setTimeout(()=>location.reload(),1500);}
-const AERR={invite:'كود التسجيل غلط',full:'التلات حسابات اتعملوا خلاص',email:'اكتب إيميل صحيح',pass:'الباسورد لازم 8 حروف أو أرقام على الأقل',name:'اختار اسمك',taken:'الاسم ده اتعمله حساب. لو ده حسابك، ادخل من "دخول"',exists:'الإيميل ده ليه حساب. ادخل من "دخول"',login:'الإيميل أو الباسورد غلط',locked:'محاولات كتير غلط. جرب تاني بعد 10 دقايق'};
+const AERR={invite:'كود التسجيل غلط',full:'كل الحسابات اتعملت خلاص',email:'اكتب إيميل صحيح',pass:'الباسورد لازم 8 حروف أو أرقام على الأقل',name:'اختار اسمك',taken:'الاسم ده اتعمله حساب. لو ده حسابك، ادخل من "دخول"',exists:'الإيميل ده ليه حساب. ادخل من "دخول"',login:'الإيميل أو الباسورد غلط',locked:'محاولات كتير غلط. جرب تاني بعد 10 دقايق'};
 let AM='in',AN='';
 function authMode(m){
   AM=m;$('localName').style.display='none';$('loginNote').textContent='';const b=$('authBox');b.style.display='block';
   const em=$('au-e')?$('au-e').value:(META.known||'');
   b.innerHTML=`<div class="seg"><button type="button" class="${m==='in'?'on':''}" onclick="authMode('in')">دخول</button><button type="button" class="${m==='up'?'on':''}" onclick="authMode('up')">حساب جديد</button></div>
-  ${m==='up'?`<div class="form-label">إنت مين؟</div><div class="sgrid" id="au-n">${['سلمى','سارة','بسمة'].map(n=>`<button type="button" class="sbtn ${AN===n?'on':''}" onclick="AN='${n}';document.querySelectorAll('#au-n .sbtn').forEach(x=>x.classList.toggle('on',x===this))">${n}</button>`).join('')}</div>`:''}
+  ${m==='up'?`<div class="form-label">إنت مين؟</div><div class="sgrid" id="au-n" style="grid-template-columns:1fr 1fr">${['سلمى','سارة','بسمة','Happy Basket'].map(n=>`<button type="button" class="sbtn ${AN===n?'on':''}" onclick="AN='${n}';document.querySelectorAll('#au-n .sbtn').forEach(x=>x.classList.toggle('on',x===this))">${n}</button>`).join('')}</div>`:''}
   <div class="form-group"><label class="form-label" for="au-e">الإيميل</label><input id="au-e" class="form-input" type="email" dir="ltr" autocomplete="username" value="${esc(em)}"></div>
   <div class="form-group"><label class="form-label" for="au-p">${m==='up'?'اعمل باسورد (8 على الأقل)':'الباسورد'}</label><input id="au-p" class="form-input" type="password" dir="ltr" autocomplete="${m==='up'?'new-password':'current-password'}"></div>
   ${m==='up'?`<div class="form-group"><label class="form-label" for="au-c">كود التسجيل</label><input id="au-c" class="form-input" dir="ltr" autocomplete="off" autocapitalize="characters" placeholder="XXXX-XXXX-XXXX"></div>`:''}`;
